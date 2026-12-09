@@ -1,21 +1,19 @@
-# Security policy
+# Security
 
-Unitas runs hook code on every teammate's machine at the start of each Claude Code session and passes text written by others into agents' context, so security reports matter to us.
+Unitas runs hook code on every teammate's machine at the start of each Claude Code session and passes text written by others into agents' context, so security problems count as bugs I want to hear about.
 
-## Reporting a vulnerability
+## Reporting
 
-Please **don't open a public issue**. Use GitHub's private vulnerability reporting instead: the **Security** tab of this repository > **Report a vulnerability**. Include what you found, how to reproduce it and what an attacker could do with it.
+Please don't open a public issue for a security problem. Use private reporting instead: [report a vulnerability](https://github.com/Memes4Phil/unitas-oss/security/advisories/new) on the Unitas repository. Say what you found, how to reproduce it and what an attacker could do with it. I'll look at it as soon as I can.
 
-You'll get an answer within a week. Once a fix is released, we credit you in the changelog unless you'd rather not be named.
+## What counts
 
-## In scope
-
-- Ways for brain content, pull requests or Discord messages to make an agent or the bot act on instructions (prompt injection that leads to actions, not just text).
+- Brain content, pull requests or Discord messages making an agent or the bot act on instructions (prompt injection that leads to actions, not just text).
 - Ways around the validator or the secret scanner that let secrets or personal data into the brain.
-- Ways for the auto-merge or the bot's review to merge something that the rules say needs a person.
-- Anything in the workflows that runs a pull request's code with secrets.
+- The auto-merge or the bot's review merging something that the rules say needs a person.
+- A workflow running a pull request's code with secrets.
 
-## Good to know
+## What doesn't
 
-- Anyone with write access to a brain repo can change the hook code that teammates run; that is by design and documented, not a vulnerability. Only give write access to people you trust.
-- The secret scanner catches common formats; it is a safety net, not a guarantee.
+- Anyone with write access to a brain repository can change the hook code that teammates run. That is how it's designed, and the README says so. Only give write access to people you trust.
+- The secret scanner catches common formats only. It's a safety net, not a guarantee.

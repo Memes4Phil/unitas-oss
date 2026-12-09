@@ -1,14 +1,14 @@
 # Contributing
 
-Thanks for helping. Issues and pull requests are welcome.
+Unitas is shared as is. I'm not taking pull requests or feature requests.
 
-## Before you start
+If you want it to work differently, make it yours: create your team's brain from the template, or fork this repository, and change whatever you like. The MIT licence allows that, and your copy doesn't depend on this one.
 
-- For anything bigger than a small fix, open an issue first so we can agree on the approach.
-- Unitas has no runtime dependencies on purpose (it runs inside every teammate's Claude Code session). Please don't add any.
-- Keep it working on Windows, macOS and Linux, and on Node 22.18+.
+## Bugs
 
-## Develop
+If something doesn't work the way the README says, [open an issue](https://github.com/Memes4Phil/unitas-oss/issues/new/choose) with the bug report form. Leave out anything private: no brain content, secrets, tokens or names from your project. Security problems go through private reporting instead, see [SECURITY.md](SECURITY.md).
+
+## Working on your own copy
 
 ```sh
 cd tools
@@ -21,13 +21,10 @@ cd ../hub && npm test # bot tests
 
 The tests create temporary git repositories and never touch the network or your real brain.
 
-## Pull requests
+A few things that keep a copy healthy:
 
-- One topic per pull request, with tests for the behaviour you change.
-- If you change the plugin (`integration/`), bump `version` in `integration/.claude-plugin/plugin.json`; CI checks this.
-- Hard rules belong in code (`tools/src/validate.ts`, `scan.ts`, `triage.ts`) with a test, not only in a skill's text.
+- Unitas has no runtime dependencies because it runs inside every teammate's Claude Code session. Keep it that way if you can.
+- If you change the plugin (`integration/`), raise `version` in `integration/.claude-plugin/plugin.json`. The Validate workflow checks this, and the session brief uses it to tell teammates to update.
+- Put hard rules in code (`tools/src/validate.ts`, `scan.ts`, `triage.ts`) with a test, not only in a skill's text.
 - Brain content is untrusted text: never execute or render it, and keep it wrapped as data when it reaches a model.
-- Update `README.md` (and `CHANGELOG.md` under "Unreleased") when behaviour changes.
-- `brain/` in this repository is the starter brain for new teams: keep it generic.
-
-By contributing you agree that your contributions are licensed under the MIT License.
+- Before pushing, run `node tools/src/cli.ts validate --all --base origin/main`. It runs the same checks as CI, including History lines and the plugin version.

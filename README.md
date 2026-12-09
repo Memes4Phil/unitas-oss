@@ -190,7 +190,11 @@ cd ../hub
 npm test
 ```
 
-There's no build step and there are no runtime dependencies: Node 22.18+ runs the TypeScript directly, and the only dev dependencies are `typescript` and `@types/node`. The tests create throwaway git repositories and never touch the network. See [CONTRIBUTING.md](CONTRIBUTING.md) and, for security reports, [SECURITY.md](SECURITY.md).
+There's no build step and there are no runtime dependencies: Node 22.18+ runs the TypeScript directly, and the only dev dependencies are `typescript` and `@types/node`. The tests create throwaway git repositories and never touch the network.
+
+## Support
+
+Unitas is shared as is. Bug reports are welcome as [issues](https://github.com/Memes4Phil/unitas-oss/issues/new/choose); security problems go through private reporting, see [SECURITY.md](SECURITY.md). I don't take pull requests or feature requests. If you want something to work differently, change it in your own copy; [CONTRIBUTING.md](CONTRIBUTING.md) has the notes for that.
 
 ## License
 

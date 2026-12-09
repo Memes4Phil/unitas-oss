@@ -1,5 +1,5 @@
-blank_issues_enabled: true
+blank_issues_enabled: false
 contact_links:
-  - name: Report a security vulnerability
-    url: https://docs.github.com/en/code-security/security-advisories/guidance-on-reporting-and-writing-information-about-vulnerabilities/privately-reporting-a-security-vulnerability
-    about: Please report vulnerabilities privately (Security tab > Report a vulnerability), not as an issue.
+  - name: Report a security problem
+    url: https://github.com/Memes4Phil/unitas-oss/security/advisories/new
+    about: Please report security problems privately, not as an issue.

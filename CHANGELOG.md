@@ -4,6 +4,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+- Shared as is: bug reports only, no pull requests or feature requests (CONTRIBUTING.md, SECURITY.md, README).
+- Removed the Dependabot config and the feature-request and pull-request templates; issues use the bug report form.
+
 ## [0.1.1] - 2026-12-09
 
 - `setup` also saves the brain ID and clone path in `~/.unitas/setup.json`. The hooks and commands fall back to it, so Claude Code apps started outside a shell on macOS and Linux find the brain.
