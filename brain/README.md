@@ -131,3 +131,4 @@ For changes that need a person:
 
 ## History
 - 2026-01-01 · Unitas · Starter brain
+- 2026-12-09 · Unitas · Pull requests from forks never merge by themselves

@@ -23,3 +23,4 @@ Fill in each section with your project's facts, then keep it current. It changes
 
 ## History
 - 2026-01-01 · Unitas · Starter brain
+- 2026-12-09 · Unitas · Plainer starter text
