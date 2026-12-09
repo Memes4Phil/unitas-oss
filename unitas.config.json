@@ -1,0 +1,42 @@
+{
+  "name": "Unitas",
+  "project": {
+    "name": "Example Project",
+    "repo": "your-org/your-project",
+    "remotePattern": "your-project",
+    "defaultBranch": "main"
+  },
+  "brainRepo": "your-org/your-team-brain",
+  "brief": {
+    "maxChars": 9500,
+    "firstSessionDays": 7,
+    "entriesPerPerson": 3
+  },
+  "caps": {
+    "core": 6000,
+    "topic": 6000,
+    "decision": 5000,
+    "person": 9000,
+    "personRecent": 30,
+    "glossary": 15000,
+    "openQuestions": 25000,
+    "readme": 16000,
+    "journal": 60000,
+    "libraryCard": 4000,
+    "libraryIndex": 30000,
+    "libraryFileBytes": 95000000,
+    "inbox": 30000
+  },
+  "topicHook": {
+    "ignore": [],
+    "maxPerSession": 5
+  },
+  "decisions": {
+    "firstNumber": 1,
+    "projectLog": "docs/decisions.md"
+  },
+  "headsUps": {
+    "pullMinutes": 10,
+    "remindHours": 24
+  }
+}

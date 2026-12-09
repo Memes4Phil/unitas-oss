@@ -1,0 +1,53 @@
+name: Discord
+# Copy this file into your PROJECT repo as .github/workflows/discord.yml (not into the brain repo).
+# Review cards for the project's pull requests in the team's Discord, the same as for the team brain:
+# one card per PR in #unitas-review, edited as it moves on (yellow while it waits, orange when changes are
+# asked for, green once merged, grey when closed), a short ping per review comment, and one post in
+# #unitas-feed per merged PR. The code is the brain repo's tools/src/actions/feed.ts on main; this workflow
+# never runs a pull request's code. Setup: README of Unitas, "Optional: review cards for project PRs".
+on:
+  pull_request_target:
+    types: [opened, reopened, ready_for_review, closed]
+  pull_request_review:
+    types: [submitted]
+
+permissions:
+  contents: read
+  pull-requests: write   # file list and reviews for the card; the card's Discord id in the PR body
+
+concurrency:
+  group: discord-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  card:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Secrets present?
+        id: ready
+        env:
+          KEY: ${{ secrets.UNITAS_DEPLOY_KEY }}
+          HOOK: ${{ secrets.UNITAS_REVIEW_WEBHOOK }}
+        # Dependabot's pull requests get no secrets: then there is simply no card (the check stays green).
+        run: |
+          if [ -n "$KEY" ] && [ -n "$HOOK" ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; else echo "No secrets, no card."; fi
+      - uses: actions/checkout@v7
+        if: steps.ready.outputs.ok == 'true'
+        with:
+          repository: your-org/your-team-brain   # <- your brain repo (brainRepo in its unitas.config.json)
+          ref: main
+          ssh-key: ${{ secrets.UNITAS_DEPLOY_KEY }}
+          path: unitas
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        if: steps.ready.outputs.ok == 'true'
+        with:
+          node-version: "24"
+      - name: Post or update the card
+        if: steps.ready.outputs.ok == 'true'
+        env:
+          UNITAS_PROJECT: "1"
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          UNITAS_REVIEW_WEBHOOK: ${{ secrets.UNITAS_REVIEW_WEBHOOK }}
+          UNITAS_FEED_WEBHOOK: ${{ secrets.UNITAS_FEED_WEBHOOK }}
+        run: node unitas/tools/src/actions/feed.ts

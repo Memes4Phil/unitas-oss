@@ -1,0 +1,9 @@
+{
+  "name": "unitas",
+  "version": "0.1.0",
+  "description": "Unitas: a shared memory for a team's Claude Code agents. Loads the brief at session start, hands over the topic for each project file the agent opens, reminds it to record its work, passes on heads-ups between teammates (also in long-running chats); adds /unitas:handoff, record, tell, search, team, onboard, review and curate.",
+  "author": {
+    "name": "Unitas contributors"
+  },
+  "license": "MIT"
+}

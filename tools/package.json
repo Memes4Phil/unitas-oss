@@ -1,0 +1,16 @@
+{
+  "name": "unitas-tools",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Unitas team brain tools: brain-save, validation, hooks. Runs on Node 22.18+ without a build step.",
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "test": "node --test --test-concurrency=1 \"test/*.test.ts\"",
+    "typecheck": "tsc -p ."
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4",
+    "typescript": "7.0.2"
+  }
+}

@@ -1,0 +1,111 @@
+// Where things are: the brain clone, the user's brain ID, the per-machine state file, the config.
+import { existsSync, readFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+
+export interface Caps {
+  core: number;
+  topic: number;
+  decision: number;
+  person: number;
+  personRecent: number;
+  glossary: number;
+  openQuestions: number;
+  readme: number;
+  journal: number;
+  libraryCard?: number; // characters per library card
+  libraryIndex?: number; // characters in brain/library/INDEX.md
+  libraryFileBytes?: number; // bytes per library file (GitHub refuses files over 100 MB)
+  inbox?: number; // characters per heads-up inbox (brain/inbox/<id>.md)
+}
+
+export interface Config {
+  name: string;
+  project: { name: string; repo: string; remotePattern: string; defaultBranch: string };
+  brainRepo: string;
+  brief: { maxChars: number; firstSessionDays: number; entriesPerPerson: number };
+  caps: Caps;
+  /** The PostToolUse hook that hands the agent the topic for the file it touches. */
+  topicHook?: { ignore?: string[]; maxPerSession?: number };
+  /** Decision numbers are handed out from brain/decisions/numbers.md, starting here. */
+  decisions?: { firstNumber?: number; projectLog?: string };
+  /** Heads-ups in open chats: brain pull at most every pullMinutes; an open heads-up is shown again after remindHours. */
+  headsUps?: { pullMinutes?: number; remindHours?: number };
+}
+
+/** The brain repo root that this code file lives in (tools/src/config.ts -> repo root). */
+export const codeRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+
+export function loadConfig(root: string = codeRoot): Config {
+  return JSON.parse(readFileSync(join(root, "unitas.config.json"), "utf8")) as Config;
+}
+
+/** TEAM_BRAIN_DIR, falling back to the repo this code runs from. */
+export function brainDir(): string {
+  const env = process.env.TEAM_BRAIN_DIR;
+  return env && env.trim() ? resolve(env.trim()) : codeRoot;
+}
+
+export function userId(): string {
+  const id = (process.env.TEAM_BRAIN_USER ?? "").trim().toLowerCase();
+  if (!id) throw new UserError("TEAM_BRAIN_USER is not set. Run the Unitas setup (see the README in the unitas repo).");
+  if (!/^[a-z][a-z0-9-]{0,30}$/.test(id)) throw new UserError(`TEAM_BRAIN_USER "${id}" is not a valid brain ID (lowercase letters, digits, dashes).`);
+  return id;
+}
+
+/** An error whose message is meant for the person or agent, without a stack trace. */
+export class UserError extends Error {}
+
+// Per-machine state lives outside both repos, in the user's home folder.
+export interface MachineState {
+  lastSeenAt?: string; // local time, "YYYY-MM-DD HH:MM"
+  lastSeenCommit?: string;
+  lastPullAt?: string; // ISO time of the last background brain pull started by the message check
+  sessions?: Record<string, SessionState>;
+}
+
+export interface SessionState {
+  startedAt: string; // ISO time the session first started
+  reminded?: boolean;
+  briefAt?: string; // local "YYYY-MM-DD HH:MM" of the last brief or update this session got
+  briefCommit?: string; // brain HEAD at that moment
+  topics?: string[]; // brain topics already handed to this session (brain/topics/x.md)
+  repos?: Record<string, boolean>; // work tree (lowercase, forward slashes) -> is it the project repo?
+  headsUps?: Record<string, string>; // heads-up id -> ISO time it was last shown in this chat
+  lastActiveAt?: string; // ISO time of the last brief or message check (old chats stay in the list while used)
+}
+
+export function stateFile(): string {
+  return process.env.UNITAS_STATE_FILE ?? join(homedir(), ".unitas", "state.json");
+}
+
+export function readState(): MachineState {
+  try {
+    return JSON.parse(readFileSync(stateFile(), "utf8")) as MachineState;
+  } catch {
+    return {};
+  }
+}
+
+export function writeState(state: MachineState): void {
+  const file = stateFile();
+  mkdirSync(dirname(file), { recursive: true });
+  // Keep the session list short: the most recently used chats stay (a weeks-old chat still in use counts as recent).
+  if (state.sessions) {
+    const used = (s: SessionState) => s.lastActiveAt ?? s.startedAt;
+    const entries = Object.entries(state.sessions).sort((a, b) => used(b[1]).localeCompare(used(a[1])));
+    state.sessions = Object.fromEntries(entries.slice(0, 20));
+  }
+  writeFileSync(file, JSON.stringify(state, null, 2) + "\n");
+}
+
+/** Local time as "YYYY-MM-DD HH:MM", the format journal headers use. */
+export function localStamp(d: Date = new Date()): string {
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+export function exists(path: string): boolean {
+  return existsSync(path);
+}

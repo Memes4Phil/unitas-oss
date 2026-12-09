@@ -1,0 +1,14 @@
+{
+  "name": "unitas",
+  "owner": { "name": "Unitas contributors" },
+  "metadata": {
+    "description": "Unitas: a shared memory for a team's Claude Code agents"
+  },
+  "plugins": [
+    {
+      "name": "unitas",
+      "source": "./integration",
+      "description": "Loads the Unitas brief at session start and adds the /unitas:* commands (handoff, record, tell, search, team, onboard, review, curate)"
+    }
+  ]
+}

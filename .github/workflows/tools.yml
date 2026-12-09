@@ -1,0 +1,38 @@
+name: Tools
+on:
+  push:
+    branches: [main]
+    paths: ["tools/**", "hub/**", "integration/**", ".claude-plugin/**", "unitas.config.json", ".github/workflows/**"]
+  pull_request:
+    paths: ["tools/**", "hub/**", "integration/**", ".claude-plugin/**", "unitas.config.json", ".github/workflows/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Linux on every run; Windows too on main (their minutes cost more on private forks).
+        os: ${{ github.event_name == 'push' && fromJSON('["ubuntu-latest", "windows-latest"]') || fromJSON('["ubuntu-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: tools
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: tools/package-lock.json
+      - run: npm ci
+      - run: npx tsc -p .
+      - run: npm test
+      # The Discord bot in hub/ has no dependencies; it uses the TypeScript installed for tools/.
+      - name: Hub (Discord bot) type check
+        run: npx tsc -p ../hub
+      - name: Hub (Discord bot) tests
+        working-directory: hub
+        run: npm test

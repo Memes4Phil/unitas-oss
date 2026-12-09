@@ -1,0 +1,14 @@
+{
+  "name": "unitas-hub",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Unitas Discord bot: answers the team from the brain through Claude Code, read-only. Node 22.18+, no runtime dependencies, no build step.",
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "start": "node src/bot.ts",
+    "check": "node src/bot.ts --check",
+    "test": "node --test --test-concurrency=1 \"test/*.test.ts\"",
+    "typecheck": "tsc -p ."
+  }
+}

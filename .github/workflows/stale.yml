@@ -1,0 +1,72 @@
+name: Staleness
+# Nightly: flags brain topics and decisions whose covered project code changed since they were
+# verified, writes brain/STALE.md (shown in every session brief) and posts changes to #unitas-feed.
+# Plain code, no AI. Reads the project repo with a read-only deploy key (secret PROJECT_DEPLOY_KEY).
+on:
+  schedule:
+    - cron: "30 1 * * *"   # 01:30 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write   # commit brain/STALE.md
+
+concurrency:
+  group: unitas-feed-main   # same group as the feed's STATUS.md commits: one writer to main at a time
+  cancel-in-progress: false
+
+jobs:
+  stale:
+    runs-on: ubuntu-latest
+    env:
+      HAS_KEY: ${{ secrets.PROJECT_DEPLOY_KEY != '' }}
+    steps:
+      - name: No deploy key yet
+        if: env.HAS_KEY != 'true'
+        run: echo "::notice::PROJECT_DEPLOY_KEY is not set, so the staleness check is skipped. See the README (admin setup)."
+      - uses: actions/checkout@v7
+        if: env.HAS_KEY == 'true'
+        with:
+          ref: main
+      - name: Read the project repo from unitas.config.json
+        if: env.HAS_KEY == 'true'
+        id: cfg
+        run: echo "repo=$(node -p 'require("./unitas.config.json").project.repo')" >> "$GITHUB_OUTPUT"
+      - name: Check out the project (read-only)
+        if: env.HAS_KEY == 'true'
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ steps.cfg.outputs.repo }}
+          ssh-key: ${{ secrets.PROJECT_DEPLOY_KEY }}
+          persist-credentials: false
+          path: project
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        if: env.HAS_KEY == 'true'
+        with:
+          node-version: "24"
+      - name: Find stale docs
+        if: env.HAS_KEY == 'true'
+        id: stale
+        run: |
+          node tools/src/cli.ts stale --project project --write
+          if git diff --quiet -- brain/STALE.md && git ls-files --error-unmatch brain/STALE.md >/dev/null 2>&1; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Commit STALE.md
+        if: env.HAS_KEY == 'true' && steps.stale.outputs.changed == 'true'
+        run: |
+          git config user.name "unitas-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add brain/STALE.md
+          git commit -m "Update STALE.md" -m "Brain-Agent: unitas-bot"
+          for i in 1 2 3 4 5; do
+            git push origin HEAD:main && break
+            sleep $((i * 2)); git pull --rebase origin main
+          done
+      - name: Post to Discord
+        if: env.HAS_KEY == 'true' && steps.stale.outputs.changed == 'true'
+        env:
+          UNITAS_FEED_WEBHOOK: ${{ secrets.UNITAS_FEED_WEBHOOK }}
+        run: node tools/src/actions/feed.ts --stale

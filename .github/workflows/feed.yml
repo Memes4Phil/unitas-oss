@@ -1,0 +1,50 @@
+name: Feed
+# Regenerates STATUS.md and posts brain changes to Discord: a review card per PR in #unitas-review
+# (edited as the PR moves on) and one post per accepted change in #unitas-feed.
+# It always runs main's code (checkout ref: main), never a pull request's code.
+on:
+  push:
+    branches: [main]
+  pull_request_target:
+    types: [opened, reopened, ready_for_review, closed]
+  pull_request_review:
+    types: [submitted]
+
+permissions:
+  contents: write        # commit the regenerated STATUS.md
+  pull-requests: write   # file lists and reviews for the posts; the review card id in the PR body
+
+concurrency:
+  group: unitas-feed-${{ github.event.pull_request.number || 'main' }}
+  cancel-in-progress: false
+
+jobs:
+  feed:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - name: Regenerate STATUS.md
+        if: github.event_name == 'push'
+        run: |
+          node tools/src/cli.ts status --write
+          if ! git diff --quiet -- brain/STATUS.md; then
+            git config user.name "unitas-bot"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add brain/STATUS.md
+            git commit -m "Update STATUS.md" -m "Brain-Agent: unitas-bot"
+            for i in 1 2 3 4 5; do
+              git push origin HEAD:main && break
+              sleep $((i * 2)); git pull --rebase origin main
+            done
+          fi
+      - name: Post to Discord
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          UNITAS_FEED_WEBHOOK: ${{ secrets.UNITAS_FEED_WEBHOOK }}
+          UNITAS_REVIEW_WEBHOOK: ${{ secrets.UNITAS_REVIEW_WEBHOOK }}
+        run: node tools/src/actions/feed.ts

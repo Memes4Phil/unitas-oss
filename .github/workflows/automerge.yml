@@ -1,0 +1,55 @@
+name: Auto-merge
+# After the brain checks (Validate: validation and secret scan) pass on a pull request, routine brain
+# changes merge by themselves; everything else gets a comment saying why it needs a person.
+# The rules are plain code (tools/src/triage.ts). It always runs main's code, never a pull request's.
+on:
+  workflow_run:
+    workflows: [Validate]
+    types: [completed]
+
+permissions:
+  contents: write        # merge, delete the branch
+  pull-requests: write   # the triage comment
+
+jobs:
+  triage:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'pull_request'
+    # One slot per event and commit, on the job (not the workflow), so that:
+    # - a run whose triage is skipped (a push run, or a failed Validate) doesn't cancel a merge. GitHub's docs
+    #   don't say whether a skipped job enters its group, so the event stays in the key as well: Validate's push
+    #   run and pull_request run of the same commit can never share a slot (the problem #30 fixed);
+    # - runs for different commits never cancel each other: when two quick pushes finish Validate out of
+    #   order, the older commit's run stops at the SHA check in automerge.ts and the newest one merges.
+    # Only a second run for the same event and commit (a re-run) replaces the first.
+    concurrency:
+      group: unitas-automerge-${{ github.event.workflow_run.event }}-${{ github.event.workflow_run.head_branch }}-${{ github.event.workflow_run.head_sha }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - name: Triage the pull request
+        id: triage
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: node tools/src/actions/automerge.ts
+      - name: Post the merge to Discord
+        if: steps.triage.outputs.merged != ''
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          UNITAS_FEED_WEBHOOK: ${{ secrets.UNITAS_FEED_WEBHOOK }}
+          UNITAS_REVIEW_WEBHOOK: ${{ secrets.UNITAS_REVIEW_WEBHOOK }}
+        run: node tools/src/actions/feed.ts --auto-merged "${{ steps.triage.outputs.merged }}"
+      - name: Update the review card on Discord
+        if: steps.triage.outputs.pr != '' && steps.triage.outputs.merged == ''
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          UNITAS_REVIEW_WEBHOOK: ${{ secrets.UNITAS_REVIEW_WEBHOOK }}
+        run: node tools/src/actions/feed.ts --refresh "${{ steps.triage.outputs.pr }}"

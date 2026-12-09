@@ -1,0 +1,5 @@
+# Raw knowledge dumps never get committed; only reviewed content reaches brain/.
+import/
+node_modules/
+.env
+*.unitas-backup

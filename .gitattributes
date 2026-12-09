@@ -1,0 +1,11 @@
+* text=auto eol=lf
+# Library files (brain/library/) that git must never treat as text
+*.pdf binary
+*.docx binary
+*.pptx binary
+*.xlsx binary
+*.xls binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
