@@ -13,7 +13,7 @@ const SHOULD_CATCH: [string, string][] = [
   ["github-token", `token ${"gh" + "p_"}${r(36)}`],
   ["github-token", `${"github" + "_pat_"}${r(60)}`],
   ["anthropic-key", `CLAUDE_CODE_OAUTH_TOKEN is ${"sk-" + "ant-oat01-"}${r(40)}`],
-  ["sk-key", `DASHSCOPE key ${"s" + "k-"}${r(32)}`],
+  ["sk-key", `API key ${"s" + "k-"}${r(32)}`],
   ["aws-key", `${"AK" + "IA"}${"ABCDEFGHIJ234567"}`],
   ["google-key", `${"AI" + "za"}${r(35)}`],
   ["slack-token", `${"xo" + "xb-"}${r(24)}`],

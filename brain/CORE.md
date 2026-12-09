@@ -1,7 +1,7 @@
 # Example Project: core facts
 
 Always loaded at the start of every session. Keep it under about 6,000 characters: details belong in `topics/`.
-Replace the placeholders below (or run `node tools/src/cli.ts init`), then keep it current.
+Fill in each section with your project's facts, then keep it current. It changes through pull requests like every shared doc (`/unitas:record`).
 
 ## What it is
 - One or two lines: what the project does, for whom, and why.

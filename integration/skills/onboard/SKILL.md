@@ -17,6 +17,7 @@ Get your person (and yourself) up to speed from the brain, not from the code. Us
    - who is working on what right now;
    - what touches their area, and the open questions in it;
    - how to use the brain: `/unitas:handoff`, `/unitas:record`, `/unitas:search`, `/unitas:team`, `/unitas:review`.
-7. If their people page still says "Not filled in yet", ask what they're working on now, then fill in `focus`, `## Current focus` and `## Open threads`, and save with the save command from the brief.
+7. If your person has no `brain/people/<id>.md` yet, or it still says "Not filled in yet", ask what they're working on now and their GitHub login, then create or fill in the page (frontmatter and sections as in `brain/README.md`: `id`, `name`, `github`, `area`, `focus`, `claims`, `blockers`, `updated`; `## Current focus`, `## Recent`, `## Open threads`, `## Questions`), and save with the save command from the brief. Teammates can only send heads-ups to someone with a people page, and auto-merge needs the `github` login.
+8. If the brain is still new (`CORE.md` has the starter text such as "One or two lines: what the project does", and `brain/topics/` is empty), say so, and offer to draft `CORE.md` and topics for the two or three central parts of the project from the code and its docs. Write only what you checked in the code, with `confidence: verified` and the project's current commit, and save; the changes go to review like every shared doc.
 
 Point out anything with `confidence: unverified` as not yet checked against the code.

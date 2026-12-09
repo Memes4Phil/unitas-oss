@@ -22,7 +22,7 @@ jobs:
     steps:
       - name: No deploy key yet
         if: env.HAS_KEY != 'true'
-        run: echo "::notice::PROJECT_DEPLOY_KEY is not set, so the staleness check is skipped. See the README (admin setup)."
+        run: echo "::notice::PROJECT_DEPLOY_KEY is not set, so the staleness check is skipped. See the README, section Staleness check."
       - uses: actions/checkout@v7
         if: env.HAS_KEY == 'true'
         with:

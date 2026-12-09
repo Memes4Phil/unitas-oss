@@ -145,7 +145,7 @@ export function status(i: CardInput): { line: string; color: number; done: boole
   if (v.approved.length) return { line: `🟡 **Approved** by ${and(v.approved)}, waiting to be merged.`, color: COLORS.waiting, done: false };
   if (i.project)
     return {
-      line: `🟡 **Waiting for a review.** Anyone but ${i.proposerName} can review it, or ask Unitas in Discord: \`/review ${pr.number}\` with repo project`,
+      line: `🟡 **Waiting for a review.** Anyone but ${i.proposerName} can review it (or the Unitas Discord bot, if your team runs it: \`/review ${pr.number}\` with repo project)`,
       color: COLORS.waiting,
       done: false,
     };

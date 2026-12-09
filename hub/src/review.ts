@@ -235,7 +235,7 @@ export function blockers(o: { verdict: Verdict | null; protectedFiles: string[];
 
 /** The GitHub review text. Signed so the feed and the Discord card show who it was for. */
 export function reviewBody(o: { asker: string; verdict: Verdict | null; approve: boolean; blockers: string[]; own?: boolean }): string {
-  // The author may have Unitas approve their own brain PR (Alice's rule, 2026-12-06); the signature says so.
+  // The author may have Unitas approve their own brain PR; the signature says so.
   const who = o.own ? `Unitas, asked by the author ${o.asker}` : `Unitas for ${o.asker}`;
   const lines: string[] = [];
   if (o.approve && o.verdict) lines.push(`Approved by ${who}: ${o.verdict.summary}`);

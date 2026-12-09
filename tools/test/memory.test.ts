@@ -44,7 +44,7 @@ updated_by: "Alice's Claude"
 function project(name: string): string {
   const dir = mkdtempSync(join(tmpdir(), `unitas-proj-${name}-`));
   execFileSync("git", ["init", "--quiet", dir]);
-  sh(dir, "remote", "add", "origin", "https://github.com/your-org/your-project.git");
+  sh(dir, "remote", "add", "origin", "https://github.com/acme/shop.git");
   write(dir, "backend/src/pipeline/Rules.java", "class Rules {}\n");
   write(dir, "docs/worklog.md", "# Worklog\n");
   return dir;

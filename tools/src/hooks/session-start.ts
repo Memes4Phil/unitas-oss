@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { git, gitSync } from "../git.ts";
-import { loadConfig, readState, writeState, localStamp, brainDir } from "../config.ts";
+import { loadConfig, readState, writeState, localStamp, brainDir, notInitialised } from "../config.ts";
 import { buildBrief, buildUpdate, hasNews } from "../brief.ts";
 import { loadPeople, agentName } from "../brain.ts";
 import { backgroundPull, commitExists as exists, sharedChanges as teamChanges, newJournalEntries, headsUpsFor } from "../news.ts";
@@ -68,6 +68,7 @@ export async function run({ stdin, pluginRoot }: { stdin: string; pluginRoot: st
   }
   const unpushed = Number(gitSync(dir, ["rev-list", "--count", "origin/main..HEAD"])?.trim() ?? "0");
   if (unpushed > 0) warnings.push(`${unpushed} brain commit(s) on this machine aren't pushed yet. Run the save command to push them.`);
+  if (notInitialised(config)) warnings.push(`unitas.config.json still names the template's placeholder repos, so saving can't open pull requests and the project isn't recognised. Run: node "${join(dir, "tools", "src", "cli.ts").replace(/\\/g, "/")}" init`);
 
   if (pluginRoot) {
     const installed = pluginVersion(pluginRoot);

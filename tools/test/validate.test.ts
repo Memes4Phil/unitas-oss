@@ -160,3 +160,25 @@ test("library files: size cap, binary files skip the scan, text files are scanne
   assert.ok(orderId.some((m) => m.includes("order ID")));
   assert.ok(v("brain/library/data/dump.zip", "").some((m) => m.includes("library files need lowercase names")));
 });
+
+test("the brain ID comes from TEAM_BRAIN_USER, else from the file setup writes", async () => {
+  const { userId, writeSetup, notInitialised } = await import("../src/config.ts");
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const saved = { user: process.env.TEAM_BRAIN_USER, file: process.env.UNITAS_SETUP_FILE };
+  try {
+    process.env.UNITAS_SETUP_FILE = join(mkdtempSync(join(tmpdir(), "unitas-setup-")), "setup.json");
+    delete process.env.TEAM_BRAIN_USER;
+    assert.throws(() => userId(), /no brain ID on this machine/);
+    writeSetup("erin", "/x/brain");
+    assert.equal(userId(), "erin");
+    process.env.TEAM_BRAIN_USER = "dave";
+    assert.equal(userId(), "dave", "the variable wins");
+  } finally {
+    if (saved.user === undefined) delete process.env.TEAM_BRAIN_USER; else process.env.TEAM_BRAIN_USER = saved.user;
+    if (saved.file === undefined) delete process.env.UNITAS_SETUP_FILE; else process.env.UNITAS_SETUP_FILE = saved.file;
+  }
+  assert.equal(notInitialised(loadConfig()), true, "the template ships with placeholders");
+  assert.equal(notInitialised({ brainRepo: "acme/b", project: { name: "x", repo: "acme/shop", remotePattern: "shop", defaultBranch: "main" } }), false);
+});

@@ -33,7 +33,7 @@ export const RULES: Rule[] = [
   { id: "private-key", reason: "private key block", re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/g },
   { id: "github-token", reason: "GitHub token", re: /\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,})\b/g },
   { id: "anthropic-key", reason: "Anthropic API key or Claude OAuth token", re: /\bsk-ant-[A-Za-z0-9_-]{16,}/g },
-  { id: "sk-key", reason: "API key (sk-..., e.g. DashScope, DeepSeek, OpenAI)", re: /\bsk-[A-Za-z0-9_-]{20,}/g },
+  { id: "sk-key", reason: "API key (sk-..., the format several AI providers use)", re: /\bsk-[A-Za-z0-9_-]{20,}/g },
   { id: "aws-key", reason: "AWS access key", re: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g },
   { id: "google-key", reason: "Google API key", re: /\bAIza[0-9A-Za-z_-]{35}\b/g },
   { id: "slack-token", reason: "Slack token", re: /\bxox[abposr]-[A-Za-z0-9-]{10,}/g },

@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync, copyFileSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve, dirname } from "node:path";
-import { codeRoot } from "./config.ts";
+import { codeRoot, loadConfig, notInitialised, setupFile, writeSetup } from "./config.ts";
 import { loadPeople } from "./brain.ts";
 
 function run(cmd: string, args: string[], cwd?: string): Promise<{ ok: boolean; out: string; err: string }> {
@@ -42,18 +42,28 @@ export async function setup(opts: { user?: string; dir?: string; skipPlugin?: bo
   step("1. Tools");
   const [major, minor] = process.versions.node.split(".").map(Number);
   if (major > 22 || (major === 22 && minor >= 18)) ok(`Node ${process.versions.node}`);
-  else { warn(`Node ${process.versions.node} is too old: install Node 22.18 or newer (winget install OpenJS.NodeJS.LTS)`); problems++; }
+  else { warn(`Node ${process.versions.node} is too old: install Node 22.18 or newer (https://nodejs.org)`); problems++; }
   const gitName = await run("git", ["config", "user.name"], dir);
   const gitEmail = await run("git", ["config", "user.email"], dir);
   if (gitName.ok && gitEmail.ok && gitName.out.trim()) ok(`git identity: ${gitName.out.trim()}`);
   else { warn('set your git identity: git config --global user.name "Your Name" and git config --global user.email "you@example.com"'); problems++; }
   const gh = await run("gh", ["auth", "status"]);
   if (gh.ok) ok("GitHub CLI is logged in");
-  else { warn("install and log in to the GitHub CLI (winget install GitHub.cli, then gh auth login); brain-save uses it to open review PRs"); problems++; }
-  if (!people.some((p) => p.id === user)) warn(`there is no brain/people/${user}.md yet; your first /unitas:handoff creates it`);
+  else { warn("install the GitHub CLI (https://cli.github.com) and log in with gh auth login; saving uses it to open review PRs"); problems++; }
+  if (!people.some((p) => p.id === user)) warn(`there is no brain/people/${user}.md yet; /unitas:onboard or your first /unitas:handoff creates it`);
   else ok(`people page brain/people/${user}.md`);
+  if (notInitialised(loadConfig(dir))) {
+    warn("this brain still has the template's placeholder repos in unitas.config.json: run `node tools/src/cli.ts init` in it first (see the README)");
+    problems++;
+  }
 
-  step("2. Environment variables");
+  step("2. Your brain ID and clone on this machine");
+  try {
+    ok(`saved in ${writeSetup(user, dir)}`);
+  } catch (e) {
+    warn(`couldn't write ${setupFile()} (${e instanceof Error ? e.message : e})`);
+    problems++;
+  }
   if (process.platform === "win32") {
     for (const [k, v] of [["TEAM_BRAIN_USER", user], ["TEAM_BRAIN_DIR", dir]] as const) {
       const r = await run("setx", [k, v]);
@@ -61,7 +71,9 @@ export async function setup(opts: { user?: string; dir?: string; skipPlugin?: bo
       else { warn(`couldn't set ${k}: ${r.err.trim()}`); problems++; }
     }
   } else {
-    warn("add these lines to your shell profile (~/.zshrc or ~/.bashrc), then open a new terminal:");
+    // The file above is enough for Claude Code and the hooks. The variables make the commands in the
+    // README work in a terminal, and they win over the file.
+    warn("optional, for your terminal: add these lines to your shell profile (~/.zshrc or ~/.bashrc):");
     process.stdout.write(`    export TEAM_BRAIN_USER=${user}\n    export TEAM_BRAIN_DIR="${dir}"\n`);
   }
 

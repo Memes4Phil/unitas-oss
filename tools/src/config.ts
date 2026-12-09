@@ -41,15 +41,45 @@ export function loadConfig(root: string = codeRoot): Config {
   return JSON.parse(readFileSync(join(root, "unitas.config.json"), "utf8")) as Config;
 }
 
+/** The template's placeholder repos are still in the config: `init` hasn't been run in this brain. */
+export function notInitialised(config: Pick<Config, "project" | "brainRepo">): boolean {
+  return config.brainRepo === "your-org/your-team-brain" || config.project.repo === "your-org/your-project";
+}
+
 /** TEAM_BRAIN_DIR, falling back to the repo this code runs from. */
 export function brainDir(): string {
   const env = process.env.TEAM_BRAIN_DIR;
   return env && env.trim() ? resolve(env.trim()) : codeRoot;
 }
 
+/**
+ * Written by `setup`: this machine's brain ID and brain clone. The environment variables win; the file is the
+ * fallback for programs that never see them (on macOS and Linux, apps started from the Dock or a launcher
+ * don't read the shell profile).
+ */
+export function setupFile(): string {
+  return process.env.UNITAS_SETUP_FILE ?? join(homedir(), ".unitas", "setup.json");
+}
+
+export function readSetup(): { user?: string; dir?: string } {
+  try {
+    const data = JSON.parse(readFileSync(setupFile(), "utf8")) as { user?: unknown; dir?: unknown };
+    return { user: typeof data.user === "string" ? data.user : undefined, dir: typeof data.dir === "string" ? data.dir : undefined };
+  } catch {
+    return {};
+  }
+}
+
+export function writeSetup(user: string, dir: string): string {
+  const file = setupFile();
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify({ user, dir }, null, 2) + "\n");
+  return file;
+}
+
 export function userId(): string {
-  const id = (process.env.TEAM_BRAIN_USER ?? "").trim().toLowerCase();
-  if (!id) throw new UserError("TEAM_BRAIN_USER is not set. Run the Unitas setup (see the README in the unitas repo).");
+  const id = (process.env.TEAM_BRAIN_USER || readSetup().user || "").trim().toLowerCase();
+  if (!id) throw new UserError("no brain ID on this machine. Run the Unitas setup: node <brain clone>/tools/src/cli.ts setup --user <id>");
   if (!/^[a-z][a-z0-9-]{0,30}$/.test(id)) throw new UserError(`TEAM_BRAIN_USER "${id}" is not a valid brain ID (lowercase letters, digits, dashes).`);
   return id;
 }

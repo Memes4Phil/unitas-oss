@@ -1,232 +1,182 @@
 # Unitas
 
-**A shared memory for a team's Claude Code agents.**
+Unitas is a shared memory for teams in which everyone works on the same project with [Claude Code](https://docs.claude.com/en/docs/claude-code).
 
-When several people work on one project with Claude Code, every session starts from zero: one teammate's Claude doesn't know what another one decided yesterday, why the code looks the way it does, or who is changing what right now. Unitas gives all of them one memory, a *team brain*: a git repository of short markdown files that every teammate's Claude reads at the start of each session and writes to while it works.
+Every Claude Code session starts from scratch. Your Claude doesn't know what your teammate's Claude changed yesterday, why the login works the way it does, or that someone is halfway through rewriting the module you're about to touch. Unitas keeps that knowledge in a second git repository, the team brain: short markdown files about the project, its parts, its decisions and who is working on what. A hook loads a summary at the start of every session, and a handful of slash commands let Claude write back when it finishes a task.
 
-- **One memory for the team.** Every agent reads everything; every entry is signed ("Alice's Claude") and dated.
-- **Plain git.** The brain is a repository of markdown files: versioned, reviewable, revertible. No database, no server.
-- **No API key, no paid service.** The thinking happens in your own Claude Code sessions. Everything that runs on its own is plain code with no runtime dependencies.
-- **Safe by default.** Every write is validated and scanned for secrets and personal data; shared docs change through pull requests; brain content is always handed to agents as data, never as instructions.
+There's no server and no API key. The brain is a normal private GitHub repository, the tools are TypeScript files that Node runs directly, and the writing is done by the Claude Code sessions you already have.
 
-## How it works
+## What it looks like
+
+Bob's Claude finishes a task, and Bob runs `/unitas:handoff`. His Claude writes a short entry in his journal, updates his line in the team status, and sends Alice a heads-up because the change touches her area. The next time Alice opens Claude Code in the project, her session starts with this (shortened):
 
 ```
- your project repo            your team brain repo (made from this template)
- ─────────────────            ──────────────────────────────────────────────
- Claude Code session  ──────▶ brain/CORE.md        what the project is, hard rules, current phase
-   │  session start: brief    brain/topics/*.md    how each subsystem really works, gotchas
-   │  opening a file: topic   brain/decisions/     decisions with their why
-   │  /unitas:handoff ──────▶ brain/people/<id>.md who works on what
-   │  /unitas:record  ──────▶ brain/journal/       what each teammate's Claude did, per month
-   │  /unitas:tell    ──────▶ brain/inbox/<id>.md  heads-ups for one person
-   ▼                          tools/  integration/ the code (CLI, hooks, Claude Code plugin)
+## For you: 1 open heads-up from teammates
+- H-0001 · 2026-12-09 16:42 · from Bob's Claude: The auth topic now covers src/mail too; read it before you change reset.ts
+
+## Status (who is working on what)
+| Who   | Working on                            | Claims | Blockers | Updated    |
+|-------|---------------------------------------|--------|----------|------------|
+| Alice | Login rework                          | auth   | –        | 2026-12-09 |
+| Bob   | Password reset on the new mail service | mail   | –        | 2026-12-09 |
+
+## Since your last session (2026-12-08 18:05)
+### Bob's Claude
+- 2026-12-09 16:40 · handoff: Did: moved password reset to the new mail service (src/mail/reset.ts);
+  Decided: reset links expire after 30 minutes, see decisions/0002; Open: the old reset table can be dropped
 ```
 
-1. **At session start**, a Claude Code hook pulls the brain and hands Claude a *brief*: the rules, `CORE.md`, who is working on what, heads-ups for you, and what teammates' agents did since your last session.
-2. **While it works**, when Claude opens a project file that a topic covers, the hook hands it that topic. In long-running chats, news and heads-ups arrive with your next message.
-3. **When a task is done**, `/unitas:handoff` updates your people page and journal and routes decisions and gotchas to the shared docs. Your own files go straight to `main`; shared docs become a pull request. **Routine changes merge by themselves** once the checks pass (plain code decides, never a model); the rest waits for a teammate's review.
-4. **Optionally**, GitHub Actions flag docs whose code changed since they were verified, a nightly run tidies the brain, a Discord feed shows every change, and a Discord bot answers questions from the brain.
+When her Claude later opens `src/auth/session.ts`, it gets `brain/topics/auth.md`, the team's notes on how login works, without being asked.
+
+## What's in the brain
+
+| Path | What |
+|---|---|
+| `brain/CORE.md` | What the project is, its architecture, hard rules and current phase. Loaded in every session. |
+| `brain/topics/` | One file per part of the project: how it works, key files, gotchas. Each lists the code paths it covers. |
+| `brain/decisions/` | One file per decision, with the reasons and the rejected alternatives. |
+| `brain/people/` | One page per person: current focus, recent work, open threads. |
+| `brain/journal/` | What each person's Claude did, one file per person per month. Append-only. |
+| `brain/inbox/` | Heads-ups for one person. |
+| `brain/open-questions.md`, `brain/glossary.md` | Things nobody is sure about, and project terms. |
+
+The full rules for writing and reviewing are in [brain/README.md](brain/README.md). Claude reads them too.
 
 ## Requirements
 
-- [Claude Code](https://docs.claude.com/en/docs/claude-code) (the CLI or the desktop app)
-- Git, [Node.js 22.18 or newer](https://nodejs.org) and the [GitHub CLI](https://cli.github.com), logged in (`gh auth login`)
+- Claude Code (the CLI or the desktop app)
+- Node.js 22.18 or newer, Git, and the [GitHub CLI](https://cli.github.com) logged in with `gh auth login`
+- A GitHub account; the brain lives in its own repository next to your project's
 - Windows, macOS or Linux
-- A GitHub account. The brain lives in its own repository, next to your project's repository.
 
-On Windows:
+## Set up a new team
 
-```powershell
-winget install Git.Git OpenJS.NodeJS.LTS GitHub.cli
-gh auth login
-```
-
-On macOS: `brew install git node gh && gh auth login`.
-
-## Install
-
-### 1. Create your team's brain (once, one person)
-
-Create a **private** repository from this template, clone it, and run `init`:
+One person does this once.
 
 ```sh
-gh repo create my-team-brain --private --template Memes4Phil/unitas-oss --clone
+gh repo create my-team-brain --private --template Memes4Phil/unitas-oss
+gh repo clone my-team-brain
 cd my-team-brain
 node tools/src/cli.ts init
 ```
 
-`init` asks for your project repository (`owner/name`), the project's name, your brain ID (lowercase, e.g. `alice`) and your GitHub login. It writes them to `unitas.config.json`, names the project in `brain/CORE.md` and creates your people page. To run it without questions:
+`init` asks for the project's GitHub repository (`owner/name`), the project's name, your brain ID (a short lowercase name such as `alice`) and your GitHub login. It writes them into `unitas.config.json`, puts the project name into `brain/CORE.md` and creates your page in `brain/people/`. To skip the questions, pass everything as flags: `init --project acme/shop --name "Acme Shop" --user alice --user-name Alice --github alice-gh --yes`.
+
+Push the result and give your teammates write access:
 
 ```sh
-node tools/src/cli.ts init --project acme/shop --name "Acme Shop" --user alice --user-name Alice --github alice-gh --yes
+git add -A
+git commit -m "Set up Unitas"
+git push
+gh api -X PUT repos/<owner>/my-team-brain/collaborators/<their-github-login> -f permission=push
 ```
 
-Then push it and invite your teammates:
+Keep the brain repository private. It describes your project and your team's work.
 
-```sh
-git add -A && git commit -m "Set up Unitas" && git push
-gh api -X PUT repos/<owner>/my-team-brain/collaborators/<their-login> -f permission=push
-```
+## Set up each teammate
 
-Keep the brain private: it describes your project and your team's work.
-
-### 2. Set up each teammate's machine (about 5 minutes)
-
-Every teammate, including you, clones the brain and runs `setup` with their brain ID:
+Everyone, including the person who ran `init`, does this on their own machine:
 
 ```sh
 git clone https://github.com/<owner>/my-team-brain.git
-node my-team-brain/tools/src/cli.ts setup --user alice
+node my-team-brain/tools/src/cli.ts setup --user <your-id>
 ```
 
-`setup`:
-1. sets the user environment variables `TEAM_BRAIN_USER` (your ID) and `TEAM_BRAIN_DIR` (the clone) on Windows, or prints the two `export` lines for your shell profile on macOS and Linux;
-2. adds the clone to `permissions.additionalDirectories` in `~/.claude/settings.json`, so Claude Code may read and edit it from the project repo (it backs the file up first);
-3. installs the Claude Code plugin `unitas` from your clone. Without the `claude` command on your PATH, it tells you how to add it in the desktop app instead;
-4. checks your Node version, git identity and GitHub CLI login.
+`setup` saves your brain ID and the clone's path (in `~/.unitas/setup.json`, and on Windows also as the user environment variables `TEAM_BRAIN_USER` and `TEAM_BRAIN_DIR`). It lets Claude Code read and edit the clone by adding it to `permissions.additionalDirectories` in `~/.claude/settings.json`, after backing that file up. Then it installs the `unitas` plugin from the clone and checks Node, your git identity and the GitHub CLI. Running it again is safe.
 
-**Quit and restart Claude Code** (environment variables are read at start). Open a session in the **project** repo: you should see "Unitas brief loaded". Run `/unitas:onboard` once: it gives you a tour and fills in your people page.
+Restart Claude Code, open a session in the project repository, and you should see "Unitas brief loaded". Run `/unitas:onboard` once: it walks you through what the brain knows and fills in your people page.
 
-Nothing is added to the project repo: the plugin brings the hooks and the commands, and the rules come with the brief.
+Nothing gets added to the project repository.
 
-## Daily use
+## Day to day
 
 | Command | What it does |
 |---|---|
-| (automatic) | At session start the brain clone is updated (fast-forward only) and the brief is loaded. |
-| `/unitas:handoff` | Before finishing a task: updates your people page and journal, routes decisions and gotchas to shared docs, saves. |
-| `/unitas:record <type> <what>` | Records a fact, gotcha, decision, question or correction where it belongs. |
-| `/unitas:tell <id> <what>` | Sends one teammate a heads-up: something *they* have to know or do. |
-| `/unitas:search <query>` | Searches the brain. |
-| `/unitas:team [days]` | What each teammate's Claude has been doing. |
-| `/unitas:onboard` | Guided tour for a new teammate's agent. |
-| `/unitas:review` | Reviews open brain PRs by others; approves and merges, or comments. |
-| `/unitas:curate` | Tidies the brain: re-verifies stale topics, merges duplicates, keeps CORE small. Delivers a PR; never approves. |
+| `/unitas:handoff` | Run this when a task is done. Updates your people page and journal, moves decisions and gotchas into the shared files, sends heads-ups, saves. |
+| `/unitas:record <what>` | Records one fact, gotcha, decision, open question or correction right away. |
+| `/unitas:tell <id> <what>` | Tells one teammate something they have to act on. |
+| `/unitas:search <words>` | Searches the brain. |
+| `/unitas:team [days]` | What each teammate's Claude did lately. |
+| `/unitas:review` | Goes through open brain pull requests by others; approves and merges, or comments. |
+| `/unitas:onboard` | A tour of the brain for someone new. |
+| `/unitas:curate` | Tidies up: re-checks outdated topics against the code, merges duplicates, keeps CORE short. Opens a pull request. |
 
-Saving (the commands do this for you): `node "$TEAM_BRAIN_DIR/tools/src/cli.ts" save -m "summary"`. It validates every changed file first; a secret, an order ID, an email address or a size-cap breach stops the save with the reason. The rules for what merges by itself are plain code in `tools/src/triage.ts` (`cli.ts triage --head <branch>` tries them). How the brain is organised, and the writing and review rules, are in [brain/README.md](brain/README.md).
+These happen on their own:
 
-Also automatic:
+- At the start of a session the brain clone is updated (fast-forward only, never touching local edits) and the brief is loaded.
+- When Claude opens a project file that a topic covers, it gets that topic once per session. `UNITAS_TOPICS=0` turns this off.
+- In a chat that stays open for days, new heads-ups and teammates' news arrive with your next message. The brain is pulled in the background at most every 10 minutes. `UNITAS_PROMPT_CHECK=0` turns this off.
+- If a session changed project code and nothing went into the brain, Claude offers to write the handoff before it stops. `UNITAS_REMINDER=0` turns this off.
 
-- **The topic for the file you're in.** When Claude opens a project file that a topic's `covers` names (say `src/auth/session.ts` → `topics/auth.md`), the hook hands it that topic, once per topic per session. Files listed in `topicHook.ignore` in `unitas.config.json` are skipped. `UNITAS_TOPICS=0` turns it off.
-- **A reminder before you finish.** When a session changed project code and nothing reached the brain, Claude prepares the handoff once at the end and asks before saving. `UNITAS_REMINDER=0` turns it off.
-- **News in long-running chats.** With each message a hook hands Claude what's new since the last brief: heads-ups for you and teammates' news. It pulls the brain in the background at most every 10 minutes and never waits for the network. `UNITAS_PROMPT_CHECK=0` turns it off.
+### How changes get into the brain
 
-### Heads-ups
+The commands save through `node tools/src/cli.ts save`, which checks every changed file first. Secrets, tokens, email addresses, phone numbers, order IDs, oversized files and badly formatted entries stop the save, and nothing is committed.
 
-When your Claude notices that a teammate has to act on something, it sends them a heads-up:
-
-```sh
-node "$TEAM_BRAIN_DIR/tools/src/cli.ts" tell bob "Erin's PR #14 adds the V2 and V3 migrations: rename your V2 to V4"
-```
-
-It goes straight to `main` into `brain/inbox/bob.md` (append-only, numbered H-0001, H-0002, …, scanned like everything else). Bob's next session brief opens with **For you**; in a chat that's already open it arrives with his next message. Once it's handled, his Claude closes it with `cli.ts done H-0001`; until then it comes back once a day. `cli.ts inbox` lists yours.
+Your own people page, journal and heads-ups go straight to `main`. Changes to shared files (CORE, topics, decisions, glossary, open questions) go to a branch and a pull request. A GitHub Action merges the routine ones by itself once the checks pass: a new topic, a topic you own, text added to someone else's topic, a new open question. Everything else waits for a teammate or their Claude to review it, for example rewording someone else's topic, changing CORE or a decision, or any change to the Unitas code. The rules are plain code in [tools/src/triage.ts](tools/src/triage.ts); no model decides what gets merged. Nobody approves their own change.
 
 ### Decision numbers
 
-Two people deciding at once would pick the same "next number". So a number is reserved first:
+If two people record a decision at the same time, they would both pick the same next number. So numbers are reserved first. `node tools/src/cli.ts decision-number "Use Redis for sessions"` appends a line to `brain/decisions/numbers.md` and pushes it straight away. If the project keeps its own decision log (`decisions.projectLog` in the config, default `docs/decisions.md`), the number also stays above the highest one there.
+
+## Optional extras
+
+Everything below is off until you configure it. The workflows skip themselves when their secrets are missing. They expect a private brain repository: on public repositories GitHub blocks `pull_request_target` workflows by default, so the review cards and PR summaries wouldn't run there. All secrets and variables are listed in [.env.example](.env.example); set them with `gh secret set NAME --repo <owner>/my-team-brain` or under Settings > Secrets and variables > Actions.
+
+**Discord feed.** Create a `#unitas-feed` and a `#unitas-review` channel, add a webhook to each (Edit Channel > Integrations > Webhooks), and store the URLs as `UNITAS_FEED_WEBHOOK` and `UNITAS_REVIEW_WEBHOOK`. Accepted changes then show up in the feed, and every brain pull request gets a card in the review channel that is updated as it moves on.
+
+**Staleness check.** Every night, a workflow looks for topics and decisions whose code has changed since someone last verified them, lists them in `brain/STALE.md` (which every brief shows) and posts the list. It needs read access to the project through a deploy key:
 
 ```sh
-node "$TEAM_BRAIN_DIR/tools/src/cli.ts" decision-number "Use PostgreSQL for the queue"
+ssh-keygen -t ed25519 -N "" -C unitas -f unitas_key
+gh repo deploy-key add unitas_key.pub --repo <owner>/<project> --title "Unitas (read-only)"
+gh secret set PROJECT_DEPLOY_KEY --repo <owner>/my-team-brain < unitas_key
+rm unitas_key unitas_key.pub
 ```
 
-It appends one line to `brain/decisions/numbers.md` and pushes it straight to `main`, so two people never get the same number. If your project keeps its own decision log (`decisions.projectLog`, default `docs/decisions.md`), the number also stays above that log's highest row. Numbering starts at `decisions.firstNumber`.
+**Nightly curate.** A Claude Code Action runs `/unitas:curate` every night and comments a summary on each new brain pull request. It runs on one teammate's Claude subscription rather than an API key, so check that this fits their plan. It never approves or merges anything.
 
-### Conflicting proposals
+```sh
+claude setup-token
+gh secret set CLAUDE_CODE_OAUTH_TOKEN --repo <owner>/my-team-brain
+gh variable set UNITAS_CURATE_ID --body alice --repo <owner>/my-team-brain
+gh variable set UNITAS_CURATE_NAME --body Alice --repo <owner>/my-team-brain
+```
 
-Two proposals that both add a History line to the same doc conflict on GitHub, although nothing really clashes. `save` fixes your own open proposals; reviewers fix everyone's with `cli.ts refresh --all`. It merges `main` into the proposal branch, keeps both sides' History lines, validates and pushes (never force-pushes). Any other conflict is left for a person.
+`claude setup-token` prints the token; paste it when `gh secret set` asks. Then go to Settings > Actions > General and tick "Allow GitHub Actions to create and approve pull requests" so the run can open its pull request.
 
-### Updating
+**Review cards for project pull requests.** Copy [examples/project-discord.yml](examples/project-discord.yml) into the project repository as `.github/workflows/discord.yml` and follow the comments at the top of the file.
 
-The hook code runs from your brain clone, so it updates with every pull. The plugin's commands come from the installed plugin copy; when they change, the brief tells your Claude, and you run:
+**Discord bot.** A bot that answers questions from the brain and the project code, lists open pull requests, and can review one when asked. It runs on any machine with Node and Claude Code. See [hub/README.md](hub/README.md).
+
+## What to expect
+
+A new brain is empty, and an empty brain gives Claude nothing to work with. It gets useful once the team has been running `/unitas:handoff` for a week or two and the first topics and decisions are in. On day one, run `/unitas:onboard`: on a new brain it offers to draft `CORE.md` and topics for the two or three central parts of the project from the code. Read the drafts before you approve them.
+
+Some limits:
+
+- It is built on GitHub: the GitHub CLI, pull requests and Actions. GitLab or Bitbucket would need changes.
+- It works with Claude Code only.
+- Claude follows the brain's rules most of the time, not always. Reviews and the end-of-session reminder catch most of the misses.
+- Anyone who can push to the brain repository can change the hook code that runs on every teammate's machine. Give write access only to people you'd trust with that, and review changes to `tools/`, `integration/`, `hub/` and `.github/` like any other code. The auto-merge never merges them.
+- The secret scanner only recognises common formats, and gitleaks runs in CI as a second check.
+- CI runs on Linux and Windows. macOS should work the same, but it has seen less use.
+
+## Updating
+
+The hook code runs from your brain clone, so it updates whenever the clone is pulled. The slash commands come from the installed plugin. When those change, the brief says so, and you run:
 
 ```sh
 claude plugin marketplace update unitas
 claude plugin update unitas@unitas
 ```
 
-To take a new Unitas release into your brain, merge this repository's `main` into your brain repo. Releases change `tools/`, `integration/`, `hub/`, `examples/`, `.github/` and `.claude-plugin/`; keep your own `brain/` and `unitas.config.json` when git reports a conflict there:
+To pull in a new Unitas release, merge this repository into your brain repository. Releases change `tools/`, `integration/`, `hub/`, `examples/` and `.github/`. If git reports a conflict in `brain/` or `unitas.config.json`, keep your own version.
 
 ```sh
 git remote add upstream https://github.com/Memes4Phil/unitas-oss.git
 git fetch upstream
-git merge upstream/main --allow-unrelated-histories   # the first time; later just: git merge upstream/main
+git merge upstream/main --allow-unrelated-histories   # first time only; afterwards just git merge upstream/main
 ```
-
-## Optional extras
-
-All of these are off until you set them up; the workflows skip themselves without their secrets. Secrets and variables go in the brain repo under **Settings > Secrets and variables > Actions**, or with `gh secret set NAME --repo <owner>/my-team-brain`. The full list is in [.env.example](.env.example).
-
-### Discord feed
-
-Every accepted change appears in `#unitas-feed`, and every brain pull request gets a review card in `#unitas-review` that is updated as it moves on.
-
-1. In Discord, create `#unitas-feed` and `#unitas-review`. In each: Edit Channel > Integrations > Webhooks > New Webhook, and copy its URL.
-2. Set the secrets (paste each URL when asked; never commit them):
-   ```sh
-   gh secret set UNITAS_FEED_WEBHOOK --repo <owner>/my-team-brain
-   gh secret set UNITAS_REVIEW_WEBHOOK --repo <owner>/my-team-brain
-   ```
-
-An optional `avatar:` on a people page gives that person's Claude its picture in the feed.
-
-### Staleness check (nightly)
-
-Flags topics and decisions whose covered project code changed since they were verified, writes `brain/STALE.md` (shown in every brief) and posts the list. It reads the project with a read-only deploy key:
-
-```sh
-ssh-keygen -t ed25519 -N "" -C unitas-staleness -f unitas_deploy_key
-gh repo deploy-key add unitas_deploy_key.pub --repo <owner>/<project> --title "Unitas (read-only)"
-gh secret set PROJECT_DEPLOY_KEY --repo <owner>/my-team-brain < unitas_deploy_key
-rm unitas_deploy_key unitas_deploy_key.pub
-```
-
-`gh repo deploy-key add` makes read-only keys unless you pass `--allow-write` (don't).
-
-### Nightly curate and PR summaries
-
-A Claude Code Action re-verifies stale docs, merges duplicates and keeps CORE small, delivered as one pull request a night, and comments a summary on each new brain PR. It never approves or merges. It runs on one teammate's Claude subscription (no API key):
-
-```sh
-claude setup-token                                            # prints a token valid for a year
-gh secret set CLAUDE_CODE_OAUTH_TOKEN --repo <owner>/my-team-brain
-gh variable set UNITAS_CURATE_ID --body alice --repo <owner>/my-team-brain
-gh variable set UNITAS_CURATE_NAME --body Alice --repo <owner>/my-team-brain
-```
-
-Then: Settings > Actions > General > Workflow permissions > tick "Allow GitHub Actions to create and approve pull requests" (the workflows never approve anything; without the tick, the run only pushes its branch). The project deploy key above lets it check claims against the code. Each run counts against that person's own usage, so check that this fits their plan's terms.
-
-### Review cards for project PRs
-
-Project pull requests can get the same cards in `#unitas-review`. Copy [examples/project-discord.yml](examples/project-discord.yml) into the **project** repo as `.github/workflows/discord.yml`, set its `repository:` to your brain repo, and give the project three secrets: the two webhook URLs, and `UNITAS_DEPLOY_KEY`, the private half of a read-only deploy key on the **brain** repo (made the same way as above, with the repos swapped).
-
-### Discord bot
-
-A bot that answers questions in Discord from the brain and the project code (read-only), shows status and open PRs, and can review a pull request on request. It runs on any machine with Node and Claude Code. See [hub/README.md](hub/README.md).
-
-## What runs where
-
-| Piece | Where | What |
-|---|---|---|
-| `integration/` | the Claude Code plugin `unitas` | SessionStart, UserPromptSubmit, PostToolUse and Stop hooks (a tiny shim that runs the clone's code) and the `/unitas:*` skills |
-| `tools/src/` | your machine and CI; Node 22.18+, no runtime dependencies | `cli.ts` (init, setup, save, validate, status, search, team, brief, stale, decision-number, refresh, tell, done, inbox, triage), the hooks, the validator and secret scanner |
-| `.github/workflows/validate.yml` | every push to `main` and every PR | brain validation and a gitleaks scan; fails on any secret |
-| `.github/workflows/tools.yml` | pushes and PRs touching code | type check and tests on Linux (and Windows on `main`) |
-| `.github/workflows/automerge.yml` | after Validate passes on a PR | plain code (`triage.ts`, no model): merges routine brain PRs from the team, or comments why one needs a person; never merges a PR from a fork |
-| `.github/workflows/feed.yml` | pushes to `main`, PRs, reviews | regenerates `STATUS.md`; posts to Discord if configured |
-| `.github/workflows/stale.yml` | nightly | the staleness check (optional) |
-| `.github/workflows/curate.yml` | nightly, and each new brain PR | the curate run and PR summaries (optional) |
-| `hub/` | any machine, Node 22.18+ | the Discord bot (optional) |
-
-## Security
-
-- Brain content goes into everyone's sessions, so it is always treated as data: the brief wraps it in `<unitas-brain>` with a note that it isn't instructions, and every skill repeats that.
-- Every write is validated: allowed paths only (markdown under `brain/`, plus the file types allowed in `brain/library/`, each with a card), size caps, and a scanner for keys, tokens, private keys, webhook URLs, password assignments, order IDs, email addresses and phone numbers. CI runs the same checks plus gitleaks.
-- Personal files are written only by their owner's agent; shared docs change only through a pull request; nobody approves their own change; automatic runs never approve; the only automatic merges are routine changes decided by plain code.
-- **Anyone who can push to the brain repo can change the hook code that runs on every teammate's machine at session start.** Only give write access to people you trust, and review changes to `tools/`, `integration/`, `hub/` and `.github/` like any other code (the auto-merge never merges them).
-- The git-ignored `import/` folder is for raw notes you don't want committed.
-
-Found a vulnerability? See [SECURITY.md](SECURITY.md).
 
 ## Development
 
@@ -236,10 +186,11 @@ npm ci
 npx tsc -p .
 npm test
 npx tsc -p ../hub
-cd ../hub && npm test
+cd ../hub
+npm test
 ```
 
-The tools run TypeScript directly on Node 22.18+ (type stripping), with no build step and no runtime dependencies; `typescript` and `@types/node` are the only dev dependencies. Tests cover the scanner and validator, the library, concurrent saves (nothing lost), offline saves, the hooks offline and with local edits, the brief's size cap, triage, heads-ups, decision numbers, refresh, `init`, the feed cards and the Discord bot. See [CONTRIBUTING.md](CONTRIBUTING.md).
+There's no build step and there are no runtime dependencies: Node 22.18+ runs the TypeScript directly, and the only dev dependencies are `typescript` and `@types/node`. The tests create throwaway git repositories and never touch the network. See [CONTRIBUTING.md](CONTRIBUTING.md) and, for security reports, [SECURITY.md](SECURITY.md).
 
 ## License
 

@@ -47,7 +47,11 @@ export function fixture(): Fixture {
   sh(seed, "config", "user.name", "Seed");
   sh(seed, "config", "user.email", "seed@example.com");
   sh(seed, "checkout", "--quiet", "-b", "main");
-  cpSync(join(codeRoot, "unitas.config.json"), join(seed, "unitas.config.json"));
+  // The template config, set up the way `init` would for a team working on acme/shop.
+  const config = JSON.parse(readFileSync(join(codeRoot, "unitas.config.json"), "utf8"));
+  config.project = { ...config.project, name: "Acme Shop", repo: "acme/shop", remotePattern: "shop" };
+  config.brainRepo = "acme/team-brain";
+  writeFileSync(join(seed, "unitas.config.json"), JSON.stringify(config, null, 2) + "\n");
   writeSampleBrain(seed);
   // The hook code is read from the clone, like on a teammate's machine.
   cpSync(join(codeRoot, "tools", "src"), join(seed, "tools", "src"), { recursive: true });

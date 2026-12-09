@@ -44,3 +44,25 @@ test("init refuses bad input without asking when it can't prompt", async () => {
   await assert.rejects(init({ dir, project: "acme/shop", brain: "acme/b", user: "Not Valid", noPrompt: true, log: quiet }), /valid brain ID/);
   assert.ok(!existsSync(join(dir, "brain", "people")), "nothing was written");
 });
+
+test("init asks for what is missing and takes the defaults on an empty answer", async () => {
+  const dir = template();
+  const asked: string[] = [];
+  const answers: Record<string, string> = { "Project repo on GitHub (owner/name)": "acme/shop", "This brain repo on GitHub (owner/name)": "acme/shop-brain", "Your brain ID (lowercase, e.g. alice), empty to skip": "bob" };
+  await init({ dir, log: quiet, prompt: async (q) => { asked.push(q); return answers[q] ?? ""; } });
+  assert.deepEqual(asked, ["Project repo on GitHub (owner/name)", "Project name", "This brain repo on GitHub (owner/name)", "The project's default branch", "Your brain ID (lowercase, e.g. alice), empty to skip", "Your name", "Your GitHub login (for auto-merge), empty to skip"]);
+  const config = JSON.parse(readFileSync(join(dir, "unitas.config.json"), "utf8"));
+  assert.equal(config.project.name, "shop", "the repo name is the default project name");
+  assert.equal(config.project.defaultBranch, "main");
+  const page = readFileSync(join(dir, "brain", "people", "bob.md"), "utf8");
+  assert.match(page, /^name: "Bob"$/m);
+  assert.doesNotMatch(page, /^github:/m, "no login given, no github line");
+  assert.deepEqual(validateFile("brain/people/bob.md", page, { caps: loadConfig(dir).caps }), []);
+});
+
+test("init refuses names that would break the people page or signatures", async () => {
+  const dir = template();
+  await assert.rejects(init({ dir, project: "acme/shop", brain: "acme/b", user: "bob", userName: 'Bob "B"', noPrompt: true, log: quiet }), /can't contain quotes/);
+  await assert.rejects(init({ dir, project: "acme/shop", name: "Shop · v2", brain: "acme/b", noPrompt: true, log: quiet }), /can't contain/);
+  assert.match(readFileSync(join(dir, "unitas.config.json"), "utf8"), /your-org\/your-project/, "the config wasn't touched");
+});

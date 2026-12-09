@@ -21,7 +21,7 @@ const quiet = () => {};
 function project(name: string): string {
   const dir = mkdtempSync(join(tmpdir(), `unitas-proj-${name}-`));
   execFileSync("git", ["init", "--quiet", dir]);
-  sh(dir, "remote", "add", "origin", "https://github.com/your-org/your-project.git");
+  sh(dir, "remote", "add", "origin", "https://github.com/acme/shop.git");
   return dir;
 }
 

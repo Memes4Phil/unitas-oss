@@ -3,6 +3,7 @@
 // Plain JavaScript on purpose: it must run even where the TypeScript code can't (old Node).
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { homedir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { execFileSync } from "node:child_process";
 
@@ -15,6 +16,15 @@ if (event === "stop" && process.env.UNITAS_REMINDER === "0") process.exit(0);
 if (event === "post-tool-use" && process.env.UNITAS_TOPICS === "0") process.exit(0);
 if (event === "user-prompt-submit" && process.env.UNITAS_PROMPT_CHECK === "0") process.exit(0);
 
+// TEAM_BRAIN_DIR and TEAM_BRAIN_USER, or else the file `setup` writes (~/.unitas/setup.json): on macOS and
+// Linux, apps started from the Dock or a launcher don't see variables set in the shell profile.
+if (!process.env.TEAM_BRAIN_DIR || !process.env.TEAM_BRAIN_USER) {
+  try {
+    const saved = JSON.parse(readFileSync(process.env.UNITAS_SETUP_FILE ?? join(homedir(), ".unitas", "setup.json"), "utf8"));
+    if (!process.env.TEAM_BRAIN_DIR && typeof saved?.dir === "string") process.env.TEAM_BRAIN_DIR = saved.dir;
+    if (!process.env.TEAM_BRAIN_USER && typeof saved?.user === "string") process.env.TEAM_BRAIN_USER = saved.user;
+  } catch { /* not set up on this machine */ }
+}
 const dir = process.env.TEAM_BRAIN_DIR;
 const user = process.env.TEAM_BRAIN_USER;
 const entry = dir ? join(dir, "tools", "src", "hooks", `${event}.ts`) : "";
@@ -45,7 +55,7 @@ function hint(text) {
   process.exit(0);
 }
 
-if (!dir || !user) hint("set TEAM_BRAIN_USER and TEAM_BRAIN_DIR (see the setup steps in the unitas repo's README), then restart Claude.");
+if (!dir || !user) hint("not set up on this machine. Run the setup from your brain clone (node <brain clone>/tools/src/cli.ts setup --user <your id>), then restart Claude.");
 if (!existsSync(entry)) hint(`no brain clone found at ${dir}. Clone your team's brain repo there or fix TEAM_BRAIN_DIR.`);
 
 const [major, minor] = process.versions.node.split(".").map(Number);

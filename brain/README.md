@@ -98,9 +98,9 @@ node "<TEAM_BRAIN_DIR>/tools/src/cli.ts" save -m "short summary"
 
 **Routine changes merge by themselves:** once the checks are green, a workflow merges a brain proposal when every file in it is routine, by the rules in `tools/src/triage.ts`:
 - **Routine:** a topic or decision the proposer owns (`owners`); a new topic; text only *added* to someone else's topic or the glossary; new open questions or answers; the proposer's own people page or journal.
-- **Needs a person:** `CORE.md` and this README; new or deleted decisions, or changes to someone else's; rewording or removing text in someone else's topic or the glossary; deleting an open question; anything in `library/`; Unitas code or config; more than 200 changed lines; commits by anyone other than the proposer; pull requests from forks.
+- **Needs a person:** `CORE.md` and this README; new or deleted decisions, or changes to someone else's; rewording or removing text in someone else's topic or the glossary; deleting an open question; anything in `library/`; Unitas code or config; more than 200 changed lines; commits by anyone other than the proposer.
 - The PR gets a comment either way: what made it routine, or why it needs a person. The save command says the same right away.
-- Auto-merge needs the proposer's `github` login on their people page.
+- Auto-merge needs the proposer's `github` login on their people page. Pull requests from forks never merge by themselves.
 
 For changes that need a person:
 

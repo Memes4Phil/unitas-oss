@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { fixture, sh, write, readText, journalEntry, writeSampleBrain, type Fixture } from "./helpers.ts";
 import { buildBrief } from "../src/brief.ts";
 import { loadConfig } from "../src/config.ts";
@@ -22,7 +22,7 @@ function runHook(cwd: string, env: Record<string, string | undefined>, source = 
   const r = spawnSync(process.execPath, [shim, "session-start", ""], {
     cwd,
     input: JSON.stringify({ session_id: "s1", cwd, source }),
-    env: { ...process.env, TEAM_BRAIN_USER: undefined, TEAM_BRAIN_DIR: undefined, UNITAS_STATE_FILE: state, UNITAS_NO_BACKGROUND_PULL: "1", ...env },
+    env: { ...process.env, TEAM_BRAIN_USER: undefined, TEAM_BRAIN_DIR: undefined, UNITAS_SETUP_FILE: join(tmpdir(), "unitas-no-setup", "setup.json"), UNITAS_STATE_FILE: state, UNITAS_NO_BACKGROUND_PULL: "1", ...env },
     encoding: "utf8",
     timeout: 10_000,
   });
@@ -34,7 +34,7 @@ test("without the environment variables the hook prints a one-line setup hint", 
   const r = runHook(dir, {});
   assert.equal(r.status, 0);
   const out = JSON.parse(r.stdout);
-  assert.match(out.systemMessage, /set TEAM_BRAIN_USER and TEAM_BRAIN_DIR/);
+  assert.match(out.systemMessage, /not set up on this machine/);
 });
 
 test("outside the team's repos the hook stays silent", () => {
@@ -156,4 +156,25 @@ test("a resumed session the hook never saw gets the full brief", () => {
   const dave = fx.clone("resume-unknown", "dave");
   const r = runHook(dave, { TEAM_BRAIN_DIR: dave, TEAM_BRAIN_USER: "dave" }, "resume");
   assert.match(JSON.parse(r.stdout).hookSpecificOutput.additionalContext, /## CORE/);
+});
+
+test("without the environment variables the hook falls back to the file setup writes", () => {
+  const dir = fx.clone("setup-file", "dave");
+  const file = join(mkdtempSync(join(tmpdir(), "unitas-setup-")), "setup.json");
+  writeFileSync(file, JSON.stringify({ user: "dave", dir }));
+  const r = runHook(dir, { UNITAS_SETUP_FILE: file });
+  assert.equal(r.status, 0, r.stderr);
+  const ctx: string = JSON.parse(r.stdout).hookSpecificOutput.additionalContext;
+  assert.match(ctx, /You work for Dave/);
+});
+
+test("a brain where init never ran says so in the brief", () => {
+  const dir = fx.clone("placeholder", "dave");
+  const configPath = join(dir, "unitas.config.json");
+  const config = JSON.parse(readText(dir, "unitas.config.json"));
+  writeFileSync(configPath, JSON.stringify({ ...config, brainRepo: "your-org/your-team-brain" }, null, 2) + "\n");
+  const r = runHook(dir, { TEAM_BRAIN_DIR: dir, TEAM_BRAIN_USER: "dave" });
+  assert.equal(r.status, 0, r.stderr);
+  const ctx: string = JSON.parse(r.stdout).hookSpecificOutput.additionalContext;
+  assert.match(ctx, /placeholder repos[\s\S]*cli\.ts" init/);
 });
