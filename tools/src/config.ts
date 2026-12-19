@@ -22,7 +22,11 @@ export interface Caps {
 
 export interface Config {
   name: string;
-  project: { name: string; repo: string; remotePattern: string; defaultBranch: string };
+  /**
+   * `repo` is the project on GitHub, "owner/name": sessions are matched to it exactly (project.ts).
+   * `remotePattern` is optional and only counts when it is an owner/name itself (a fork or mirror).
+   */
+  project: { name: string; repo: string; remotePattern?: string; defaultBranch: string };
   brainRepo: string;
   brief: { maxChars: number; firstSessionDays: number; entriesPerPerson: number };
   caps: Caps;
@@ -56,30 +60,44 @@ export function brainDir(): string {
  * Written by `setup`: this machine's brain ID and brain clone. The environment variables win; the file is the
  * fallback for programs that never see them (on macOS and Linux, apps started from the Dock or a launcher
  * don't read the shell profile).
+ *
+ * `home` is for a caller that was handed a home folder of its own (setup's `home` option, which the tests
+ * use): the file is then below that folder and UNITAS_SETUP_FILE is not looked at, so nothing can land in
+ * a real home folder by accident.
  */
-export function setupFile(): string {
+export function setupFile(home?: string): string {
+  if (home) return join(home, ".unitas", "setup.json");
   return process.env.UNITAS_SETUP_FILE ?? join(homedir(), ".unitas", "setup.json");
 }
 
-export function readSetup(): { user?: string; dir?: string } {
+export interface SetupFile {
+  user?: string;
+  dir?: string;
+  /** The project repo ("owner/name") and the brain repo, so the hook shim knows where it belongs even when the clone is gone. */
+  project?: string;
+  brain?: string;
+}
+
+export function readSetup(file: string = setupFile()): SetupFile {
   try {
-    const data = JSON.parse(readFileSync(setupFile(), "utf8")) as { user?: unknown; dir?: unknown };
-    return { user: typeof data.user === "string" ? data.user : undefined, dir: typeof data.dir === "string" ? data.dir : undefined };
+    const data = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    const s = (k: string) => (typeof data[k] === "string" ? (data[k] as string) : undefined);
+    return { user: s("user"), dir: s("dir"), project: s("project"), brain: s("brain") };
   } catch {
     return {};
   }
 }
 
-export function writeSetup(user: string, dir: string): string {
-  const file = setupFile();
+/** Writes this machine's setup file. `user` and `dir` are the keys every installed plugin version reads. */
+export function writeSetup(user: string, dir: string, repos: { project?: string; brain?: string } = {}, file: string = setupFile()): string {
   mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, JSON.stringify({ user, dir }, null, 2) + "\n");
+  writeFileSync(file, JSON.stringify({ user, dir, ...(repos.project ? { project: repos.project } : {}), ...(repos.brain ? { brain: repos.brain } : {}) }, null, 2) + "\n");
   return file;
 }
 
 export function userId(): string {
   const id = (process.env.TEAM_BRAIN_USER || readSetup().user || "").trim().toLowerCase();
-  if (!id) throw new UserError("no brain ID on this machine. Run the Unitas setup: node <brain clone>/tools/src/cli.ts setup --user <id>");
+  if (!id) throw new UserError("no brain ID on this machine. Run the Unitas setup: node <brain clone>/tools/unitas.mjs setup --user <id>");
   if (!/^[a-z][a-z0-9-]{0,30}$/.test(id)) throw new UserError(`TEAM_BRAIN_USER "${id}" is not a valid brain ID (lowercase letters, digits, dashes).`);
   return id;
 }
@@ -101,7 +119,7 @@ export interface SessionState {
   briefAt?: string; // local "YYYY-MM-DD HH:MM" of the last brief or update this session got
   briefCommit?: string; // brain HEAD at that moment
   topics?: string[]; // brain topics already handed to this session (brain/topics/x.md)
-  repos?: Record<string, boolean>; // work tree (lowercase, forward slashes) -> is it the project repo?
+  repos?: Record<string, boolean>; // "<project owner/name> <work tree>" (lower case, forward slashes; folderKey in project.ts) -> is it the project repo?
   headsUps?: Record<string, string>; // heads-up id -> ISO time it was last shown in this chat
   lastActiveAt?: string; // ISO time of the last brief or message check (old chats stay in the list while used)
 }

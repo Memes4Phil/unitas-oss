@@ -3,7 +3,6 @@
   "project": {
     "name": "Example Project",
     "repo": "your-org/your-project",
-    "remotePattern": "your-project",
     "defaultBranch": "main"
   },
   "brainRepo": "your-org/your-team-brain",

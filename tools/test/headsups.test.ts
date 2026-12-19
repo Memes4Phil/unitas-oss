@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { spawnSync, execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, rmSync, existsSync } from "node:fs";
 import { fixture, sh, write, readText, journalEntry, type Fixture } from "./helpers.ts";
 import { codeRoot } from "../src/config.ts";
 import { tell, done, parseInbox, openHeadsUps, inboxIssues, inboxPath } from "../src/headsups.ts";
@@ -18,22 +18,36 @@ after(() => fx.cleanup());
 const shim = join(codeRoot, "integration", "hooks", "shim.mjs");
 const quiet = () => {};
 
+// Temp folders made along the way (stand-in project repos, state files, the hooks' home) go when the tests are done.
+const temps: string[] = [];
+after(() => temps.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+function tempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  temps.push(dir);
+  return dir;
+}
+
 function project(name: string): string {
-  const dir = mkdtempSync(join(tmpdir(), `unitas-proj-${name}-`));
+  const dir = tempDir(`unitas-proj-${name}-`);
   execFileSync("git", ["init", "--quiet", dir]);
   sh(dir, "remote", "add", "origin", "https://github.com/acme/shop.git");
   return dir;
 }
 
+// The hooks get a home folder of their own, so that nothing they read or write is the real one of
+// whoever runs the tests.
+const home = tempDir("unitas-home-");
+const ownHome = { HOME: home, USERPROFILE: home, UNITAS_SETUP_FILE: join(home, ".unitas", "setup.json"), CLAUDE_CONFIG_DIR: join(home, ".claude") };
+
 function hook(event: string, input: object, env: Record<string, string | undefined>) {
   return spawnSync(process.execPath, [shim, event, ""], {
     input: JSON.stringify(input),
-    env: { ...process.env, UNITAS_PROMPT_CHECK: undefined, UNITAS_NO_BACKGROUND_PULL: "1", ...env },
+    env: { ...process.env, ...ownHome, UNITAS_PROMPT_CHECK: undefined, UNITAS_NO_BACKGROUND_PULL: "1", ...env },
     encoding: "utf8",
     timeout: 15_000,
   });
 }
-const stateFile = () => join(mkdtempSync(join(tmpdir(), "unitas-state-")), "state.json");
+const stateFile = () => join(tempDir("unitas-state-"), "state.json");
 
 // ---- the inbox file ----
 
@@ -83,6 +97,81 @@ test("inboxes can't be edited by hand through save", async () => {
   await assert.rejects(save({ dir: a, user: "dave", message: "x", log: quiet, noPr: true }), /tell command/);
 });
 
+test("a new inbox names the commands that write it, not a file inside Unitas", async () => {
+  // Alice's inbox: no other test in this file sends her anything or counts the ids in it.
+  const a = fx.clone("tell-header", "erin");
+  await tell({ dir: a, user: "erin", to: "alice", text: "First heads-up in a fresh inbox" });
+  const inbox = readText(a, inboxPath("alice"));
+  assert.match(inbox, /^# Heads-ups for Alice\n/);
+  assert.match(inbox, /Written only by the `tell` and `done` commands/);
+  assert.doesNotMatch(inbox, /cli\.ts/);
+});
+
+// ---- two commands at once in one clone ----
+
+test("a heads-up waits out another git command's lock in the same clone instead of failing on it", async (t) => {
+  const a = fx.clone("tell-lock", "alice");
+  if (!existsSync(join(a, ".git", "refs", "remotes", "origin"))) return t.skip("this git doesn't keep refs as files");
+  // Main moves on, so the fetch inside tell has to update origin/main, which needs the lock.
+  await tell({ dir: fx.clone("tell-lock-other", "erin"), user: "erin", to: "alice", text: "Main moves on" });
+  const lock = join(a, ".git", "refs", "remotes", "origin", "main.lock");
+  writeFileSync(lock, "");
+  const release = setTimeout(() => rmSync(lock, { force: true }), 400);
+  try {
+    const id = await tell({ dir: a, user: "alice", to: "bob", text: "Sent while a background pull held the lock" });
+    assert.match(id, /^H-\d{4}$/);
+  } finally {
+    clearTimeout(release);
+    rmSync(lock, { force: true });
+  }
+  sh(a, "fetch", "--quiet", "origin");
+  assert.match(sh(a, "show", `origin/main:${inboxPath("bob")}`), /Sent while a background pull held the lock/);
+});
+
+test("six heads-ups sent at once from one clone all arrive, each with its own id", async () => {
+  const a = fx.clone("tell-parallel", "alice");
+  const ids = await Promise.all([1, 2, 3, 4, 5, 6].map((n) => tell({ dir: a, user: "alice", to: "bob", text: `Parallel heads-up ${n}` })));
+  assert.equal(new Set(ids).size, 6, ids.join(", "));
+  sh(a, "fetch", "--quiet", "origin");
+  const inbox = sh(a, "show", `origin/main:${inboxPath("bob")}`);
+  for (let n = 1; n <= 6; n++) assert.match(inbox, new RegExp(`Parallel heads-up ${n}\\b`));
+  assert.deepEqual(inboxIssues(inbox, null), []);
+});
+
+// ---- failures said plainly ----
+
+test("offline: tell says that GitHub couldn't be reached and that nothing stays behind", async () => {
+  const a = fx.clone("tell-offline", "alice");
+  // Nothing listens on port 1: git answers at once with its real "no connection" words, without any network.
+  sh(a, "remote", "set-url", "origin", "https://127.0.0.1:1/acme/team-brain.git");
+  await assert.rejects(
+    tell({ dir: a, user: "alice", to: "bob", text: "Sent from a train" }),
+    (e: Error) => e.constructor.name === "UserError" && /^couldn't send it: GitHub couldn't be reached \(offline\?\)\. Try again when you are online\.$/.test(e.message),
+  );
+  assert.equal(sh(a, "worktree", "list").trim().split("\n").length, 1, "no worktree left behind");
+});
+
+test("a brain clone whose remote is gone: tell ends with what git said, in one message", async () => {
+  const a = fx.clone("tell-gone", "alice");
+  sh(a, "remote", "set-url", "origin", join(fx.root, "moved-away.git"));
+  await assert.rejects(
+    tell({ dir: a, user: "alice", to: "bob", text: "Where did the remote go" }),
+    (e: Error) => e.constructor.name === "UserError" && /^couldn't send it: git couldn't get the newest main, and said: '.*moved-away\.git' does not appear to be a git repository$/.test(e.message),
+  );
+});
+
+test("without a git name and e-mail, tell says which two lines to run", async () => {
+  const a = fx.clone("tell-noname", "alice");
+  sh(a, "config", "user.name", "");
+  const before = sh(a, "rev-parse", "origin/main").trim();
+  await assert.rejects(
+    tell({ dir: a, user: "alice", to: "bob", text: "Who am I" }),
+    (e: Error) => e.constructor.name === "UserError" && /git doesn't know who you are yet/.test(e.message) && /git config --global user\.name "Your Name"/.test(e.message) && /git config --global user\.email/.test(e.message),
+  );
+  sh(a, "fetch", "--quiet", "origin");
+  assert.equal(sh(a, "rev-parse", "origin/main").trim(), before);
+});
+
 // ---- the session brief ----
 
 test("the brief opens with For you and the app shows a heads-up line", async () => {
@@ -95,9 +184,10 @@ test("the brief opens with For you and the app shows a heads-up line", async () 
   const out = JSON.parse(r.stdout);
   const ctx: string = out.hookSpecificOutput.additionalContext;
   assert.ok(ctx.indexOf("## For you") < ctx.indexOf("Team Brain protocol"), "For you comes before the protocol");
-  assert.match(ctx, /H-0001 · .* · from Alice's Claude: The frontend shows 'model_failed'/);
+  // Generated labels name "Alice's agent": the tools can't know which coding agent she uses.
+  assert.match(ctx, /H-0001 · .* · from Alice's agent: The frontend shows 'model_failed'/);
   assert.match(ctx, /9\. Heads-ups:/);
-  assert.match(out.systemMessage, /1 heads-up for you \(from Alice's Claude\)/);
+  assert.match(out.systemMessage, /1 heads-up for you \(from Alice's agent\)/);
 });
 
 // ---- the per-message check ----
@@ -124,10 +214,10 @@ test("in an open chat a new heads-up arrives with the next message, once; news f
   assert.equal(r.status, 0, r.stderr);
   const out = JSON.parse(r.stdout);
   const ctx: string = out.hookSpecificOutput.additionalContext;
-  assert.match(out.systemMessage, /1 heads-up for you \(from Alice's Claude\)/);
+  assert.match(out.systemMessage, /1 heads-up for you \(from Alice's agent\)/);
   assert.match(ctx, /^Unitas \(from the hook, not from the person\)/);
   assert.match(ctx, /H-0001 .* port 2222/);
-  assert.match(ctx, /Erin's Claude[\s\S]*merged the remove-products PR/);
+  assert.match(ctx, /### Erin's agent\n[\s\S]*merged the remove-products PR/);
   assert.equal(hook("user-prompt-submit", { session_id: "c1", cwd: proj }, env).stdout, "", "shown once");
 
   // Still open a day later: shown again.
@@ -152,7 +242,7 @@ test("the message check stays silent outside the project and with UNITAS_PROMPT_
   const erin = fx.clone("silent-erin", "erin");
   await tell({ dir: fx.clone("silent-alice", "alice"), user: "alice", to: "erin", text: "Thanks for the review" });
   sh(erin, "pull", "--quiet", "--ff-only", "origin", "main");
-  const other = mkdtempSync(join(tmpdir(), "unrelated-"));
+  const other = tempDir("unrelated-");
   execFileSync("git", ["init", "--quiet", other]);
   const env = { TEAM_BRAIN_DIR: erin, TEAM_BRAIN_USER: "erin", UNITAS_STATE_FILE: stateFile() };
   assert.equal(hook("user-prompt-submit", { session_id: "s1", cwd: other }, env).stdout, "");

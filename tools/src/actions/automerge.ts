@@ -2,7 +2,7 @@
 // merge it when it is routine, or say on the PR why it needs a person. Runs main's code only (the
 // workflow checks out main); the PR's content is read through git as data, never run.
 import { appendFileSync } from "node:fs";
-import { git, gitOk } from "../git.ts";
+import { git } from "../git.ts";
 import { codeRoot } from "../config.ts";
 import { loadPeople } from "../brain.ts";
 import { triage } from "../triage.ts";
@@ -59,8 +59,9 @@ async function main(): Promise<void> {
 
   const author = loadPeople(codeRoot).find((p) => p.github && p.github.toLowerCase() === pr.user.login.toLowerCase())?.id ?? null;
   await git(codeRoot, ["fetch", "--quiet", "origin", headSha]);
-  const base = (await gitOk(codeRoot, ["merge-base", "origin/main", headSha])).trim();
-  const t = await triage(codeRoot, base, headSha, author);
+  // Against main as it is now, not the commit the branch was cut from: who is a member and who owns a
+  // doc is read from there, and a branch cut from an old commit must not get that commit's answers.
+  const t = await triage(codeRoot, "origin/main", headSha, author);
   const reasons = t.reasons.map((r) => `- ${r}`).join("\n");
   console.log(`#${pr.number}: ${t.auto ? "routine" : "needs a person"}\n${reasons}`);
 

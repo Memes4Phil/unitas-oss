@@ -1,5 +1,7 @@
 // Validation of brain files: allowed paths, frontmatter, size caps, History sections,
-// append-only journals, library cards and the secret scan. Used by brain-save and by CI.
+// append-only journals, library cards, the secret scan, and the two things that would let a file pass
+// itself off as something else (a second frontmatter block, the brief's own wrapper tag).
+// Used by brain-save and by CI.
 import { parseFrontmatter, str, list } from "./frontmatter.ts";
 import { scan } from "./scan.ts";
 import { ledgerIssues } from "./decisions.ts";
@@ -54,6 +56,21 @@ export function isBinaryLibraryFile(path: string): boolean {
   return classify(path).kind === "library-file" && LIBRARY_BINARY_TYPES.includes(extension(path));
 }
 
+/**
+ * A journal path taken apart. A month's journal is `brain/journal/YYYY-MM/<id>.md`; when that file is
+ * full it continues in `<id>.2.md`, then `<id>.3.md`, and so on. All parts are the same person's journal.
+ * A dot can't be part of a brain ID, so "sam.2.md" is never mistaken for a person called "sam-2".
+ */
+export function journalFile(path: string): { month: string; owner: string; part: number } | null {
+  const m = new RegExp(`^brain/journal/(\\d{4}-(?:0[1-9]|1[0-2]))/(${ID})(?:\\.([2-9]|[1-9]\\d{1,2}))?\\.md$`).exec(path.replace(/\\/g, "/").replace(/^\.\//, ""));
+  return m ? { month: m[1], owner: m[2], part: m[3] ? Number(m[3]) : 1 } : null;
+}
+
+/** The path of part `part` of a person's journal for a month (part 1 has no number). */
+export function journalPath(month: string, owner: string, part = 1): string {
+  return `brain/journal/${month}/${owner}${part > 1 ? `.${part}` : ""}.md`;
+}
+
 export function classify(path: string): Classified {
   const p = path.replace(/\\/g, "/").replace(/^\.\//, "");
   if (ROOT_FILES[p]) return { path: p, kind: ROOT_FILES[p] };
@@ -62,8 +79,8 @@ export function classify(path: string): Classified {
   if (m) return { path: p, kind: "person", owner: m[1] };
   m = new RegExp(`^brain/inbox/(${ID})\\.md$`).exec(p);
   if (m) return { path: p, kind: "inbox", owner: m[1] };
-  m = new RegExp(`^brain/journal/\\d{4}-(?:0[1-9]|1[0-2])/(${ID})\\.md$`).exec(p);
-  if (m) return { path: p, kind: "journal", owner: m[1] };
+  const journal = journalFile(p);
+  if (journal) return { path: p, kind: "journal", owner: journal.owner };
   if (/^brain\/decisions\/\d{4}-[a-z0-9][a-z0-9-]*\.md$/.test(p)) return { path: p, kind: "decision" };
   if (/^brain\/topics\/[a-z0-9][a-z0-9-]*\.md$/.test(p)) return { path: p, kind: "topic" };
   if (p === "brain/library/INDEX.md") return { path: p, kind: "library-index" };
@@ -99,6 +116,36 @@ const CONFIDENCE = ["verified", "believed", "unverified"];
 
 function normalize(s: string): string {
   return s.replace(/^﻿/, "").replace(/\r\n/g, "\n");
+}
+
+// The brief and the topic hook hand brain text to agents between <unitas-brain> and </unitas-brain>
+// (brief.ts, hooks/post-tool-use.ts). A file that held the closing tag could end that wrapper early and
+// make the rest of its text look like it came from somewhere else, so the tag is kept out of the brain,
+// opening or closing, in any case and with or without attributes.
+const WRAPPER_TAG = /<\s*\/?\s*unitas-brain\b/i;
+
+/** Reports every line that holds the brief's wrapper tag. */
+function wrapperTagIssues(text: string, add: (message: string, line?: number) => void): void {
+  text.split("\n").forEach((l, i) => {
+    if (WRAPPER_TAG.test(l))
+      add('contains the tag "<unitas-brain>", which Unitas itself puts around brain text when it hands it to an agent; write the name without the angle brackets', i + 1);
+  });
+}
+
+/**
+ * Where the text under the frontmatter starts with another frontmatter block (its line in the body,
+ * counted from 0), or null: a "---" line, at least one "key: value" line, and a closing "---". The first
+ * block is the one every tool reads, so a block put above the real one would quietly replace fields
+ * like `owners` while the old block still looks like the real thing. A horizontal rule is ordinary
+ * markdown, at the start of the text too, as long as no such block follows it.
+ */
+function secondFrontmatterLine(body: string): number | null {
+  const lines = body.split("\n");
+  const first = lines.findIndex((l) => l.trim() !== "");
+  if (first === -1 || !/^---\s*$/.test(lines[first])) return null;
+  const close = lines.findIndex((l, i) => i > first && /^---\s*$/.test(l));
+  if (close === -1) return null;
+  return lines.slice(first + 1, close).some((l) => /^[A-Za-z_][A-Za-z0-9_-]*:(?:\s|$)/.test(l)) ? first : null;
 }
 
 function historyLines(body: string): { found: boolean; lines: string[]; startLine: number } {
@@ -164,6 +211,7 @@ export function validateFile(path: string, content: string, opts: ValidateOption
   if (c.kind === "inbox") {
     const text = normalize(content);
     for (const f of scan(text)) add(`looks like a ${f.reason} (${f.excerpt}); remove it. Secrets and personal or confidential data never go into the brain`, f.line);
+    wrapperTagIssues(text, add);
     if (text.length > (opts.caps.inbox ?? 30000)) add(`${text.length} characters, over the inbox cap of ${opts.caps.inbox ?? 30000}`);
     for (const m of inboxIssues(text, opts.old)) add(m);
     return issues;
@@ -172,6 +220,7 @@ export function validateFile(path: string, content: string, opts: ValidateOption
   if (c.kind === "decision-numbers") {
     const text = normalize(content);
     for (const f of scan(text)) add(`looks like a ${f.reason} (${f.excerpt}); remove it`, f.line);
+    wrapperTagIssues(text, add);
     for (const m of ledgerIssues(text, opts.old)) add(m);
     return issues;
   }
@@ -181,19 +230,31 @@ export function validateFile(path: string, content: string, opts: ValidateOption
     if (opts.size !== undefined && opts.size > max)
       add(`${(opts.size / 1e6).toFixed(1)} MB, over the library limit of ${(max / 1e6).toFixed(0)} MB per file (GitHub refuses files over 100 MB); shrink or split it`);
     // Binary files can't be scanned: their card says what is inside and what was removed.
-    if (!isBinaryLibraryFile(c.path))
-      for (const f of scan(normalize(content))) add(`looks like a ${f.reason} (${f.excerpt}); remove it. The library only takes cleaned files: no secrets or personal data`, f.line);
+    if (!isBinaryLibraryFile(c.path)) {
+      const text = normalize(content);
+      for (const f of scan(text)) add(`looks like a ${f.reason} (${f.excerpt}); remove it. The library only takes cleaned files: no secrets or personal data`, f.line);
+      wrapperTagIssues(text, add);
+    }
     return issues;
   }
 
   const text = normalize(content);
   for (const f of scan(text)) add(`looks like a ${f.reason} (${f.excerpt}); remove it. Secrets and personal or confidential data never go into the brain`, f.line);
+  wrapperTagIssues(text, add);
 
   const cap = capFor(c.kind, opts.caps);
-  if (text.length > cap) add(`${text.length} characters, over the cap of ${cap} for this kind of file; split it or move detail into a topic`);
+  if (text.length > cap) {
+    // A journal can't be split or trimmed (it is append-only), so a full one continues in the next part.
+    const j = c.kind === "journal" ? journalFile(c.path) : null;
+    if (j) add(`${text.length} characters, over the cap of ${cap} for one journal file; take your new entry out of this file again and start ${journalPath(j.month, j.owner, j.part + 1)} for the rest of the month`);
+    else add(`${text.length} characters, over the cap of ${cap} for this kind of file; split it or move detail into a topic`);
+  }
 
   const { data: fm, body, bodyStartLine, errors } = parseFrontmatter(text);
   for (const e of errors) add(e);
+  const second = fm ? secondFrontmatterLine(body) : null;
+  if (second !== null)
+    add('there is a second frontmatter block ("---" to "---") right under the first; a file has one, at the very top, so merge the two into the first and delete this one', bodyStartLine + second);
 
   if (c.kind === "person") {
     if (!fm) add("people pages need frontmatter (id, name, area, focus, updated)");

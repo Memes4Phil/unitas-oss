@@ -2,14 +2,14 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { parseFrontmatter, str, list } from "./frontmatter.ts";
-import { JOURNAL_HEADER } from "./validate.ts";
+import { JOURNAL_HEADER, journalFile } from "./validate.ts";
 
 export interface Person {
   id: string;
   name: string;
   discord: string;
   github: string;
-  avatar: string; // optional https image URL for this person's Claude in the Discord feed
+  avatar: string; // optional https image URL for this person's agent in the Discord feed
   area: string;
   focus: string;
   claims: string[];
@@ -19,7 +19,7 @@ export interface Person {
 }
 
 export interface JournalEntry {
-  person: string; // brain ID (from the file name)
+  person: string; // brain ID (from the file name; "sam.2.md" is still sam)
   stamp: string; // "YYYY-MM-DD HH:MM"
   author: string; // "Alice's Claude" or a human name
   type: string;
@@ -79,8 +79,13 @@ export function displayName(people: Person[], id: string): string {
   return people.find((p) => p.id === id)?.name ?? id.charAt(0).toUpperCase() + id.slice(1);
 }
 
+/**
+ * How generated text names a person's coding agent: "Alice's agent". Teams mix agents, and the tools
+ * can't know which one wrote an entry; the entries themselves are signed with the real name
+ * ("Alice's Claude", "Bob's Codex").
+ */
 export function agentName(people: Person[], id: string): string {
-  return `${displayName(people, id)}'s Claude`;
+  return `${displayName(people, id)}'s agent`;
 }
 
 export function parseJournal(text: string, person: string, path: string): JournalEntry[] {
@@ -100,7 +105,12 @@ export function parseJournal(text: string, person: string, path: string): Journa
   return entries;
 }
 
-/** All journal entries, oldest first. `months` limits how many YYYY-MM folders (newest) are read. */
+/**
+ * All journal entries, oldest first. `months` limits how many YYYY-MM folders (newest) are read.
+ * A month that outgrew one file continues in `<id>.2.md`, `<id>.3.md`, ...: the parts are read in
+ * that order (so entries with the same minute keep the order they were written in) and all belong
+ * to `<id>`.
+ */
 export function loadJournal(root: string, months = 3): JournalEntry[] {
   const base = join(root, "brain", "journal");
   let folders: string[] = [];
@@ -111,12 +121,15 @@ export function loadJournal(root: string, months = 3): JournalEntry[] {
   }
   const all: JournalEntry[] = [];
   for (const folder of folders) {
+    const files: { rel: string; owner: string; part: number }[] = [];
     for (const file of walk(join(base, folder))) {
-      if (!file.endsWith(".md")) continue;
-      const person = file.replace(/\.md$/, "");
       const rel = `brain/journal/${folder}/${file}`;
-      all.push(...parseJournal(read(root, rel), person, rel));
+      const j = journalFile(rel);
+      if (j) files.push({ rel, owner: j.owner, part: j.part });
     }
+    // By person, then part 1, 2, ... 10 (file names alone would put "sam.10.md" before "sam.2.md").
+    files.sort((a, b) => (a.owner < b.owner ? -1 : a.owner > b.owner ? 1 : a.part - b.part));
+    for (const f of files) all.push(...parseJournal(read(root, f.rel), f.owner, f.rel));
   }
   return all.sort((a, b) => a.stamp.localeCompare(b.stamp));
 }

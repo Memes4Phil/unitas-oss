@@ -6,7 +6,7 @@
 import { mkdtempSync, rmSync, writeFileSync, existsSync, readFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { git, gitOk, gitSync } from "./git.ts";
+import { git, gitOk, gitSync, gitSaid, whyStopped, isLockFailure, requireIdentity } from "./git.ts";
 import { loadConfig, localStamp, UserError } from "./config.ts";
 import { validateFile, formatIssues } from "./validate.ts";
 
@@ -16,7 +16,7 @@ export const LEDGER_LINE = /^- (\d{4}) · (\d{4}-\d{2}-\d{2}) · ([a-z][a-z0-9-]
 const HEADER = [
   "# Decision numbers",
   "",
-  "Handed out by `node tools/src/cli.ts decision-number \"<title>\"`, one line per number, in order. Append-only and written",
+  "Handed out by `node tools/unitas.mjs decision-number \"<title>\"`, one line per number, in order. Append-only and written",
   "only by that command (straight to main, so two people never get the same number). Use the number in",
   "`decisions/NNNN-<slug>.md` and in the project's `docs/decisions.md`. A number whose decision is dropped stays unused.",
   "",
@@ -110,11 +110,19 @@ export async function reserveDecision(opts: ReserveOptions, tries = 8): Promise<
   const first = config.decisions?.firstNumber ?? 1;
   const projMax = projectMax(opts.projectDir, config.decisions?.projectLog ?? "docs/decisions.md", config.project.defaultBranch);
 
+  await requireIdentity(dir);
+  let said = "";
+  let busy = false;
   for (let i = 0; i < tries; i++) {
-    await gitOk(dir, ["fetch", "--quiet", "origin", "main"], { timeoutMs: 20_000 });
     const tmp = mkdtempSync(join(tmpdir(), "unitas-num-"));
     const wt = join(tmp, "wt");
     try {
+      const fetched = await git(dir, ["fetch", "--quiet", "origin", "main"], { timeoutMs: 20_000 });
+      if (!fetched.ok) {
+        const stop = whyStopped(fetched, config.brainRepo, false);
+        if (stop) throw new UserError(`couldn't reserve a number: ${stop}`);
+        throw new Error(fetched.stderr); // a lock: handled below
+      }
       await gitOk(dir, ["worktree", "add", "--quiet", "--detach", wt, "origin/main"]);
       const path = join(wt, LEDGER);
       const old = existsSync(path) ? readFileSync(path, "utf8").replace(/\r\n/g, "\n") : null;
@@ -133,15 +141,26 @@ export async function reserveDecision(opts: ReserveOptions, tries = 8): Promise<
         await git(dir, ["merge", "--ff-only", "--quiet", "origin/main"]);
         return num;
       }
-      if (!/rejected|non-fast-forward|fetch first|failed to push/i.test(push.stderr))
-        throw new UserError(`couldn't reserve a number (push failed): ${push.stderr.trim().split("\n")[0]}`);
+      // A protected main, no write access or no connection won't change by trying again; a lost race will.
+      const stop = whyStopped(push, config.brainRepo);
+      if (stop) throw new UserError(`couldn't reserve a number: ${stop}`);
+      said = gitSaid(push.stderr);
+      busy = false;
+    } catch (err) {
+      // Another git command in this clone held a lock for a moment: the next round tries again.
+      if (err instanceof UserError || !isLockFailure(err)) throw err;
+      busy = true;
     } finally {
       await git(dir, ["worktree", "remove", "--force", wt]);
       rmSync(tmp, { recursive: true, force: true });
     }
     await new Promise((r) => setTimeout(r, 150 + Math.floor(Math.random() * 500 * (i + 1))));
   }
-  throw new UserError("couldn't reserve a number: main kept changing. Try again in a minute.");
+  throw new UserError(
+    busy
+      ? "couldn't reserve a number: another git or Unitas command kept using the brain clone. Try again in a moment."
+      : `couldn't reserve a number: main kept changing, or GitHub keeps refusing the push (it last said: ${said}). Try again in a minute.`,
+  );
 }
 
 /**

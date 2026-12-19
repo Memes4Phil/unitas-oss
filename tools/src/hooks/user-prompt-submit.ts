@@ -4,10 +4,10 @@
 //   - hands over heads-ups for this person that the chat hasn't seen (again after a day while open);
 //   - hands over teammates' news since the chat's last brief or update.
 // It reads only local git data, so it stays fast; with nothing new it adds nothing.
-import { resolve } from "node:path";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { gitSync } from "../git.ts";
 import { loadConfig, readState, writeState, localStamp, brainDir, type MachineState } from "../config.ts";
+import { isProjectRepo, folderKey } from "../project.ts";
 import { buildUpdate } from "../brief.ts";
 import { loadPeople, agentName } from "../brain.ts";
 import { backgroundPull, commitExists, sharedChanges as teamChanges, newJournalEntries, headsUpsFor } from "../news.ts";
@@ -47,10 +47,9 @@ export async function run({ stdin }: { stdin: string; pluginRoot: string }): Pro
 
   // Only chats in the project repo or the brain clone (cached per chat and folder).
   s.repos = s.repos ?? {};
-  const key = resolve(cwd).replace(/\\/g, "/").toLowerCase();
+  const key = folderKey(resolve(cwd), config);
   if (s.repos[key] === undefined) {
-    const remotes = inside(cwd, dir) ? "" : gitSync(cwd, ["remote", "-v"], 1500) ?? "";
-    s.repos[key] = inside(cwd, dir) || remotes.toLowerCase().includes(config.project.remotePattern.toLowerCase());
+    s.repos[key] = inside(cwd, dir) || isProjectRepo(cwd, config);
     writeSafe(state);
   }
   if (!s.repos[key]) return;
@@ -90,7 +89,7 @@ export async function run({ stdin }: { stdin: string; pluginRoot: string }): Pro
     return;
   }
 
-  const cli = join(dir, "tools", "src", "cli.ts").replace(/\\/g, "/");
+  const cli = join(dir, "tools", "unitas.mjs").replace(/\\/g, "/");
   const update = buildUpdate({
     root: dir, user, config, people, lastSeenAt: since, sharedChanges, journal, journalIsNew: true,
     forYou: due, doneCommand: `node "${cli}" done`, saveCommand: `node "${cli}" save`,

@@ -1,12 +1,12 @@
-// Heads-ups: one teammate's Claude tells another person something they have to act on ("Erin's PR
+// Heads-ups: one teammate's agent tells another person something they have to act on ("Erin's PR
 // adds V2 and V3 migrations: rename yours to V4"). Each person has an inbox, brain/inbox/<id>.md,
 // append-only and written straight to main (like the decision ledger), so it arrives without review.
-// The recipient's Claude sees open heads-ups in the session brief and, in long-running chats, with
+// The recipient's agent sees open heads-ups in the session brief and, in long-running chats, with
 // the next message (hooks/user-prompt-submit.ts). Done lines close them.
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
-import { git, gitOk } from "./git.ts";
+import { git, gitOk, gitSaid, whyStopped, isLockFailure, requireIdentity } from "./git.ts";
 import { loadConfig, localStamp, UserError } from "./config.ts";
 import { loadPeople, agentName, displayName, type Person } from "./brain.ts";
 import { validateFile, formatIssues } from "./validate.ts";
@@ -74,19 +74,33 @@ function header(people: Person[], id: string): string {
   return [
     `# Heads-ups for ${displayName(people, id)}`,
     "",
-    "Things teammates' agents need this person to know or do. Written only by `cli.ts tell` and `cli.ts done`",
+    "Things teammates' agents need this person to know or do. Written only by the `tell` and `done` commands",
     "(straight to main, append-only). Shown in the person's session brief and, in open chats, with the next message.",
     "",
   ].join("\n");
 }
 
-/** Append to one brain file on main, in a temporary worktree; retries when someone else pushed in between. */
+/**
+ * Append to one brain file on main, in a temporary worktree. Tries again when someone else pushed in
+ * between, or when another git command in this clone held a lock for a moment (a parallel session,
+ * the background pull). Stops at once, with the reason, when trying again can't help: a protected
+ * main, no write access, no connection.
+ */
 async function appendOnMain(dir: string, path: string, change: (old: string | null) => string, message: string, user: string, tries = 8): Promise<string> {
+  await requireIdentity(dir);
+  const repo = loadConfig(dir).brainRepo;
+  let said = "";
+  let busy = false;
   for (let i = 0; i < tries; i++) {
-    await gitOk(dir, ["fetch", "--quiet", "origin", "main"], { timeoutMs: 20_000 });
     const tmp = mkdtempSync(join(tmpdir(), "unitas-inbox-"));
     const wt = join(tmp, "wt");
     try {
+      const fetched = await git(dir, ["fetch", "--quiet", "origin", "main"], { timeoutMs: 20_000 });
+      if (!fetched.ok) {
+        const stop = whyStopped(fetched, repo, false);
+        if (stop) throw new UserError(`couldn't send it: ${stop}`);
+        throw new Error(fetched.stderr); // a lock: handled below
+      }
       await gitOk(dir, ["worktree", "add", "--quiet", "--detach", wt, "origin/main"]);
       const file = join(wt, path);
       const old = existsSync(file) ? readFileSync(file, "utf8").replace(/\r\n/g, "\n") : null;
@@ -103,15 +117,25 @@ async function appendOnMain(dir: string, path: string, change: (old: string | nu
         await git(dir, ["merge", "--ff-only", "--quiet", "origin/main"]);
         return text;
       }
-      if (!/rejected|non-fast-forward|fetch first|failed to push/i.test(push.stderr))
-        throw new UserError(`couldn't send it (push failed): ${push.stderr.trim().split("\n")[0]}`);
+      const stop = whyStopped(push, repo);
+      if (stop) throw new UserError(`couldn't send it: ${stop}`);
+      said = gitSaid(push.stderr);
+      busy = false;
+    } catch (err) {
+      // Another git command in this clone held a lock for a moment: the next round tries again.
+      if (err instanceof UserError || !isLockFailure(err)) throw err;
+      busy = true;
     } finally {
       await git(dir, ["worktree", "remove", "--force", wt]);
       rmSync(tmp, { recursive: true, force: true });
     }
     await new Promise((r) => setTimeout(r, 150 + Math.floor(Math.random() * 500 * (i + 1))));
   }
-  throw new UserError("couldn't send it: main kept changing. Try again in a minute.");
+  throw new UserError(
+    busy
+      ? "couldn't send it: another git or Unitas command kept using the brain clone. Try again in a moment."
+      : `couldn't send it: main kept changing, or GitHub keeps refusing the push (it last said: ${said}). Try again in a minute.`,
+  );
 }
 
 export interface TellOptions {
@@ -164,7 +188,7 @@ export async function done(opts: { dir: string; user: string; id: string; inbox?
   );
 }
 
-/** "2 heads-ups for you (from Alice's Claude, Erin's Claude)" */
+/** "2 heads-ups for you (from Alice's agent, Erin's agent)" */
 export function headsUpNote(n: number, from: string[]): string {
   return `${n} heads-up${n === 1 ? "" : "s"} for you (from ${[...new Set(from)].join(", ")})`;
 }

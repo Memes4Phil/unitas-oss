@@ -1,10 +1,11 @@
 // The Discord posts: what the review card and the feed say at each step of a brain pull request.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cleanTitle, cardId, withCardId, parseTriage, reviewCard, mergedPost, reviewPing, directPost, status, COLORS, type CardInput, type CardReview } from "../src/feedcards.ts";
+import { cleanTitle, cardId, withCardId, parseTriage, reviewCard, mergedPost, reviewPing, directPost, status, reviewer, avatarOf, COLORS, type CardInput, type CardReview } from "../src/feedcards.ts";
+import { agentName, type Person } from "../src/brain.ts";
 
 const ids = ["alice", "erin", "carol", "dave", "bob"];
-const names: Record<string, string> = { "alice-gh": "Alice", "erin-gh": "Erin", "carol-gh": "Carol" };
+const names: Record<string, string> = { "alice-gh": "Alice", "erin-gh": "Erin", "carol-gh": "Carol", "juergen-gh": "Jürgen", "maryann-gh": "Mary Ann" };
 const nameOf = (l: string) => names[l] ?? l;
 const triageComment = "<!-- unitas-triage -->\n**Needs a person** (it doesn't merge by itself):\n- `library/INDEX.md` is in the library (project files and data)\n\nAnyone but the proposer can review it with `/unitas:review`.";
 
@@ -72,6 +73,69 @@ test("changes requested turn the card orange; a later approval by the same perso
   assert.equal(reviewCard(input({}, [changes])).color, COLORS.changes);
   const later: CardReview = { ...changes, state: "APPROVED", body: "Approved by Carol's Claude: fixed." };
   assert.match(status(input({}, [changes, later])).line, /Approved.*Carol's Claude.*waiting to be merged/);
+});
+
+test("changes requested on a brain PR: the proposer's agent fixes it, whichever agent that is", () => {
+  const changes: CardReview = { user: { login: "carol-gh" }, state: "CHANGES_REQUESTED", body: "Carol's Claude: the path is wrong." };
+  assert.equal(status(input({}, [changes])).line, "🟠 **Changes requested** by Carol's Claude. Erin's agent fixes it and saves again.");
+});
+
+// Teams mix agents: a review is signed "<Name>'s <agent>", and the agent can be any.
+test("a review signed by any agent shows that signature", () => {
+  const by = (login: string, body: string) => reviewer({ user: { login }, state: "COMMENTED", body }, nameOf);
+  assert.deepEqual(by("alice-gh", "Approved by Alice's Claude: one added cleaning rule."), { who: "Alice's Claude", text: "one added cleaning rule." });
+  assert.deepEqual(by("erin-gh", "Approved by Erin's Codex: paths and symbols checked against main."), { who: "Erin's Codex", text: "paths and symbols checked against main." });
+  assert.deepEqual(by("erin-gh", "Approved by Erin's agent: paths checked."), { who: "Erin's agent", text: "paths checked." });
+  assert.deepEqual(by("erin-gh", "Approved by Erin's codex. Paths checked."), { who: "Erin's codex", text: "Paths checked." });
+  assert.deepEqual(by("carol-gh", "Carol's Codex: the path is wrong."), { who: "Carol's Codex", text: "the path is wrong." });
+  assert.deepEqual(by("carol-gh", "Carol's agent: the path is wrong."), { who: "Carol's agent", text: "the path is wrong." });
+  // An agent whose name is more than one word, when the colon follows it.
+  assert.deepEqual(by("carol-gh", "Approved by Carol's Gemini CLI: checked."), { who: "Carol's Gemini CLI", text: "checked." });
+  assert.deepEqual(by("carol-gh", "Carol's Copilot CLI: the path is wrong."), { who: "Carol's Copilot CLI", text: "the path is wrong." });
+  assert.deepEqual(by("alice-gh", "Approved by Alice's Claude: One Added Rule: fine."), { who: "Alice's Claude", text: "One Added Rule: fine." });
+  // Names aren't all one plain word.
+  assert.deepEqual(by("juergen-gh", "Approved by Jürgen's Codex: checked."), { who: "Jürgen's Codex", text: "checked." });
+  assert.deepEqual(by("juergen-gh", "Jürgen's Claude: the path is wrong."), { who: "Jürgen's Claude", text: "the path is wrong." });
+  assert.deepEqual(by("maryann-gh", "Approved by Mary Ann's Claude: checked."), { who: "Mary Ann's Claude", text: "checked." });
+  assert.deepEqual(by("maryann-gh", "Mary Ann's Codex: the path is wrong."), { who: "Mary Ann's Codex", text: "the path is wrong." });
+  // Signed the way reviews were before, with or without the colon, from any account.
+  assert.deepEqual(by("someone", "Carol's Claude - the path is wrong."), { who: "Carol's Claude", text: "the path is wrong." });
+  assert.deepEqual(by("unitas-bot", "Unitas for Carol: not approved. The path is wrong."), { who: "Unitas for Carol", text: "not approved. The path is wrong." });
+
+  // On the card and in the feed.
+  const approve: CardReview = { user: { login: "erin-gh" }, state: "APPROVED", body: "Approved by Erin's Codex: paths and symbols checked against main." };
+  assert.match(status(input({ user: { login: "alice-gh" } }, [approve])).line, /Approved\*\* by Erin's Codex, waiting to be merged/);
+  const merged = input({ state: "closed", merged: true, merged_by: { login: "erin-gh" } }, [approve]);
+  assert.match(reviewCard(merged).description ?? "", /✅ Erin's Codex approved: paths and symbols checked against main\./);
+  assert.match(mergedPost(merged).description ?? "", /> Erin's Codex: paths and symbols checked/);
+  const ping = reviewPing({ user: { login: "carol-gh" }, state: "CHANGES_REQUESTED", body: "Carol's Codex: the path is wrong." }, input().pr, ids, nameOf);
+  assert.equal(ping?.description, "the path is wrong.");
+});
+
+test("a sentence that starts with someone's name is not a signature", () => {
+  const by = (login: string, body: string) => reviewer({ user: { login }, state: "COMMENTED", body }, nameOf);
+  for (const body of [
+    "Erin's change looks good.",
+    "Erin's PR: the path in the second gotcha is wrong.",
+    "Erin's Rules.java change is wrong: see line 3.",
+    "Alice's Note: fine, but written about Alice by Carol.",
+  ])
+    assert.deepEqual(by("carol-gh", body), { who: "Carol", text: body }, body);
+  // The two-or-three-word form needs its colon, or the words belong to the text.
+  assert.deepEqual(by("alice-gh", "Approved by Alice's Claude Looks Good To Me"), { who: "Alice's Claude", text: "Looks Good To Me" });
+});
+
+test("a person's agent posts with that person's picture, whatever the agent is called", () => {
+  const people = [
+    { id: "erin", name: "Erin", avatar: "https://example.com/erin.png" },
+    { id: "carol", name: "Carol", avatar: "" },
+    { id: "bob", name: "Bob", avatar: "javascript:alert(1)" },
+  ];
+  // The name the tools give a person's agent, and the names agents sign with.
+  assert.equal(avatarOf(agentName(people as Person[], "erin"), people), "https://example.com/erin.png");
+  for (const who of ["Erin's agent", "Erin's Claude", "Erin's Codex", "Erin's Gemini CLI"]) assert.equal(avatarOf(who, people), "https://example.com/erin.png", who);
+  // The person, the bot, and people without a usable picture get the webhook's own.
+  for (const who of ["Erin", "Unitas for Erin", "Unitas", "Erinn's agent", "Carol's Claude", "Bob's Claude", "erin-gh"]) assert.equal(avatarOf(who, people), undefined, who);
 });
 
 test("closed without merging is grey", () => {

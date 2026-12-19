@@ -31,7 +31,17 @@ export function search(root: string, query: string, opts: { type?: string; by?: 
   if (!terms.length) return [];
   const kinds = opts.type ? TYPE_ALIASES[opts.type.toLowerCase()] : undefined;
   if (opts.type && !kinds) throw new Error(`unknown type "${opts.type}"; use one of ${Object.keys(TYPE_ALIASES).join(", ")}`);
-  const byName = opts.by ? `${displayName(loadPeople(root), opts.by)}'s claude` : "";
+  // `by`: a person's own files, and whatever their agent signed. The agent can be any ("Alice's Claude",
+  // "Alice's Codex", "Alice's agent"), so a signature is the name where signatures go: after "·" in a
+  // History line or a journal header, after "by" ("Approved by Alice's Codex") and in `updated_by:`.
+  // "Found by Alice's team" is a sentence: an agent's name starts with a capital.
+  let signedBy: ((text: string, lower: string) => boolean) | null = null;
+  if (opts.by) {
+    const name = displayName(loadPeople(root), opts.by);
+    const signature = new RegExp(`(?:·\\s*|\\b[Bb]y:?\\s*["']?|_by:\\s*["']?)${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}'s (?:agent\\b|\\p{Lu})`, "u");
+    const before = `${name}'s claude`.toLowerCase(); // how every signature so far reads, wherever it stands
+    signedBy = (text, lower) => signature.test(text) || lower.includes(before);
+  }
 
   const hits: Hit[] = [];
   for (const rel of walk(join(root, "brain"))) {
@@ -52,7 +62,7 @@ export function search(root: string, query: string, opts: { type?: string; by?: 
     }
     for (const s of sections) {
       const lower = s.text.toLowerCase();
-      if (opts.by && c.owner !== opts.by && !lower.includes(byName)) continue;
+      if (signedBy && c.owner !== opts.by && !signedBy(s.text, lower)) continue;
       let score = 0;
       let matched = 0;
       for (const t of terms) {

@@ -13,7 +13,7 @@ import { loadPeople, agentName, type Person } from "../brain.ts";
 import { classify, isPersonal, isGenerated, isDirectToMain } from "../validate.ts";
 import { codeRoot } from "../config.ts";
 import {
-  COLORS, cardId, withCardId, cleanTitle, reviewCard, mergedPost, reviewPing, directPost, parseTriage, reviewer,
+  COLORS, cardId, withCardId, cleanTitle, reviewCard, mergedPost, reviewPing, directPost, parseTriage, reviewer, avatarOf,
   type Embed, type CardPR, type CardFile, type CardReview, type CardInput,
 } from "../feedcards.ts";
 
@@ -39,11 +39,8 @@ async function gh<T>(path: string, method = "GET", body?: unknown): Promise<T | 
   return r.ok ? ((await r.json()) as T) : null;
 }
 
-// A person's Claude posts with the picture from their people page (`avatar:`); everyone else uses the webhook's own.
-function avatarFor(username: string): string | undefined {
-  const url = people.find((p) => agentName(people, p.id) === username)?.avatar;
-  return url && /^https:\/\/\S+$/.test(url) ? url : undefined;
-}
+// A person's agent posts with the picture from their people page (`avatar:`); everyone else uses the webhook's own.
+const avatarFor = (username: string): string | undefined => avatarOf(username, people);
 
 function payload(embed: Embed): Embed {
   return { ...embed, title: clip(safe(embed.title), 256), description: embed.description ? clip(safe(embed.description), 3900) : undefined };
@@ -108,7 +105,7 @@ async function cardInput(n: number): Promise<CardInput | null> {
   const files = (await gh<CardFile[]>(`/repos/${repo}/pulls/${n}/files?per_page=50`)) ?? [];
   const reviews = (await gh<CardReview[]>(`/repos/${repo}/pulls/${n}/reviews?per_page=100`)) ?? [];
   if (project) {
-    // A person opens a project PR (or Dependabot does); their Claude may have written it, but they answer for it.
+    // A person opens a project PR (or Dependabot does); their agent may have written it, but they answer for it.
     const who = whoFromLogin(pr.user.login);
     return { pr, files, reviews, triage: null, proposer: who, proposerName: who, ids, nameOf: whoFromLogin, now: new Date().toISOString(), project };
   }

@@ -1,14 +1,32 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, copyFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { chunk, stripMention, allowList, formatHistory, looksLikeNoContentIntent, isAfter, type DiscordMessage } from "../src/text.ts";
-import { parseEnvFile, loadBotConfig, ConfigError } from "../src/config.ts";
-import { claudeArgs, parseResult, systemPrompt, ClaudeAsker, type Runner } from "../src/claude.ts";
+import { parseEnvFile, hubRoot, repoRoot } from "../src/config.ts";
+import { claudeArgs, parseResult, systemPrompt, projectInfo, ClaudeAsker, type Runner } from "../src/claude.ts";
 import { Mirror } from "../src/mirror.ts";
 import { Gateway, Rest, type SocketLike } from "../src/discord.ts";
 import { Bot, COMMANDS } from "../src/bot.ts";
+
+// The template's unitas.config.json as it ships, kept as a fixture next to the tools tests. The file in
+// the repository root names a team's own repos as soon as they run init, and these tests must pass there too.
+const TEMPLATE = join(repoRoot, "tools", "test", "fixtures");
+
+/**
+ * loadBotConfig reads the unitas.config.json two folders above its own file and can't be pointed
+ * elsewhere. So the test loads a copy of that file from a temp folder that has the template's config
+ * above it.
+ */
+async function configOverTemplate(dir: string): Promise<typeof import("../src/config.ts")> {
+  mkdirSync(join(dir, "hub", "src"), { recursive: true });
+  writeFileSync(join(dir, "hub", "package.json"), '{ "type": "module" }\n');
+  copyFileSync(join(hubRoot, "src", "config.ts"), join(dir, "hub", "src", "config.ts"));
+  copyFileSync(join(TEMPLATE, "unitas.config.json"), join(dir, "unitas.config.json"));
+  return (await import(pathToFileURL(join(dir, "hub", "src", "config.ts")).href)) as typeof import("../src/config.ts");
+}
 
 // ---------- text ----------
 
@@ -81,9 +99,10 @@ test("parseEnvFile handles comments, quotes and empty values", () => {
   assert.deepEqual(env, { A: "1", B: "two # not a comment", C: "", D: "x" });
 });
 
-test("loadBotConfig says what is missing and checks IDs", () => {
+test("loadBotConfig says what is missing and checks IDs", async () => {
   const dir = mkdtempSync(join(tmpdir(), "unitas-bot-"));
   try {
+    const { loadBotConfig, ConfigError } = await configOverTemplate(dir);
     assert.throws(() => loadBotConfig({}, join(dir, "none.env")), (e: Error) => e instanceof ConfigError && /DISCORD_TOKEN/.test(e.message));
     writeFileSync(join(dir, ".env"), "DISCORD_TOKEN=t\nDISCORD_APP_ID=abc\nDISCORD_GUILD_ID=123456\n");
     assert.throws(() => loadBotConfig({}, join(dir, ".env")), /DISCORD_APP_ID must be a Discord ID/);
@@ -121,11 +140,13 @@ test("the project code is added read-only, and the prompt explains the three sou
   assert.equal(args[args.indexOf("--add-dir") + 1], "C:\\bot\\project");
   assert.equal(args[args.indexOf("--tools") + 1], "Read,Grep,Glob");
   assert.throws(() => claudeArgs({ codeDir: "C:\\x\"\n--dangerously" }));
-  const withCode = systemPrompt("C:\\bot\\project");
+  const project = projectInfo(TEMPLATE);
+  assert.deepEqual(project, { name: "Example Project", repo: "your-org/your-project" });
+  const withCode = systemPrompt("C:\\bot\\project", project);
   assert.match(withCode, /your-org\/your-project at C:\\bot\\project/);
   assert.match(withCode, /General knowledge, not from the brain/);
   assert.match(withCode, /General knowledge never fills a gap about the project/);
-  assert.match(systemPrompt(), /project code isn't available/);
+  assert.match(systemPrompt(undefined, project), /project code isn't available/);
   assert.ok(!claudeArgs({}).includes("--add-dir"));
 });
 

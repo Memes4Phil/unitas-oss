@@ -1,37 +1,46 @@
 #!/usr/bin/env node
-// Unitas command line. Run with Node 22.18+ (TypeScript runs directly, no build step):
-//   node tools/src/cli.ts <command> [options]
+// Unitas command line. People and agents are shown one name for it, which also checks the Node version:
+//   node tools/unitas.mjs <command> [options]
+// This file is what that entry loads. Running it directly still works (the GitHub workflows do):
+//   node tools/src/cli.ts <command> [options]      (Node 22.18+; TypeScript runs directly, no build step)
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { brainDir, codeRoot, userId, loadConfig, readState, UserError } from "./config.ts";
+import { brainDir, codeRoot, userId, loadConfig, UserError } from "./config.ts";
 import { save } from "./save.ts";
 import { validateFile, formatIssues, classify, isGenerated, isBinaryLibraryFile, type Issue } from "./validate.ts";
 import { walk, loadPeople, statusFile, read } from "./brain.ts";
 import { checkLibrary, isLibraryPath, readForValidation } from "./library.ts";
 import { search, formatHits } from "./search.ts";
-import { buildBrief, teamReport } from "./brief.ts";
-import { gitOk, show, status as gitStatus } from "./git.ts";
+import { teamReport } from "./brief.ts";
+import { gitOk, show, status as gitStatus, friendlyGitError } from "./git.ts";
 import { setup } from "./setup.ts";
 import { findStale, staleFile } from "./stale.ts";
 import { reserveDecision, unreservedDecisions, LEDGER } from "./decisions.ts";
 import { refreshProposals } from "./refresh.ts";
-import { gitSync } from "./git.ts";
+import { isProjectRepo } from "./project.ts";
+import { sessionBrief } from "./hooks/session-start.ts";
 import { tell, done, openHeadsUps, parseInbox, inboxPath } from "./headsups.ts";
 import { triage } from "./triage.ts";
 import { init } from "./init.ts";
 
-const HELP = `Unitas (team brain) commands:
-  init [--project owner/name] [--name "Project"] [--brain owner/name] [--user <id>] [--user-name "Name"] [--github login]
-        First-time setup of a new brain: fills in unitas.config.json and creates your people page
-        (asks for what is missing when run in a terminal).
+const HELP = `Unitas (team brain) commands. Run them as: node tools/unitas.mjs <command> [options]
+  init [--project owner/name] [--name "Project"] [--brain owner/name] [--branch name] [--user <id>] [--user-name "Name"] [--github login] [--yes]
+        First-time setup of a new brain: fills in unitas.config.json and creates your people page.
+        In a terminal it asks for what it cannot find out, then offers to commit, push and set up
+        this machine; --yes does all of that without asking.
+  setup --user <id> [--name "Your Name"] [--dir <path>] [--skip-plugin]
+        One-time setup on each teammate's machine: remembers your brain ID and the clone, creates your
+        people page if there is none, and connects every coding agent it finds.
+  brief                             The session brief for the folder you are in, as plain text: the team's
+                                    notes, heads-ups for you and what is new since your last session.
+                                    A coding agent runs this at the start of a session in the project.
   save -m "<summary>" [--slug s] [--branch <id>/<slug>] [--dry-run]
         Validate brain changes. Your own people page and journal go straight to main;
         shared docs become a pull request on <id>/<slug>. --branch updates an open proposal.
   validate [--all | --base <rev>]   Check brain files (secrets, caps, frontmatter, History, journals).
   status [--write]                  Who is working on what (writes brain/STATUS.md with --write).
   search <query> [--type t] [--by id] [--limit n]
-  team [--days 7]                   What each teammate's Claude did lately.
-  brief                             Print the session brief.
+  team [--days 7]                   What each teammate's agent did lately.
   stale --project <dir> [--ref r] [--write]
                                     Flag topics and decisions whose covered code changed since they were verified.
   decision-number "<title>" [--project <dir>]
@@ -40,14 +49,15 @@ const HELP = `Unitas (team brain) commands:
   refresh [--all] [--branch <id>/<slug>]
         Fix open brain proposals that conflict with main only in History lines (merges main
         into them). Default: your own proposals; --all: everyone's (for reviewers).
-  tell <id> "<what and why>"       Send a teammate a heads-up (straight to main). Their Claude shows it
-                                    in the brief and, in open chats, with their next message.
+  tell <id> "<what and why>"       Send a teammate a heads-up (straight to main). Their agent sees it
+                                    with their next message or session.
   done <H-NNNN> [--for <id>]        Close a heads-up (in your inbox, or in <id>'s).
   inbox [--for <id>] [--all]        Open heads-ups for you (--all: closed ones too).
   triage --head <rev> [--base origin/main] [--author <id>]
         Would this brain change merge by itself, or does it need a person? (Same rules as the
         auto-merge workflow.)
-  setup --user <id> [--dir <path>]  One-time setup on a teammate's machine.`;
+Options are written --name value or --name=value. Put -- before text that starts with a dash:
+  tell bob -- "--force is needed for the next deploy"`;
 
 function parseArgs(argv: string[]): { cmd: string; pos: string[]; flags: Record<string, string | true> } {
   const [cmd = "help", ...rest] = argv;
@@ -55,10 +65,17 @@ function parseArgs(argv: string[]): { cmd: string; pos: string[]; flags: Record<
   const flags: Record<string, string | true> = {};
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i];
+    if (a === "--") {
+      // The end of the options: what follows is text, even when it starts with a dash.
+      pos.push(...rest.slice(i + 1));
+      break;
+    }
     if (a === "-m") flags.message = rest[++i] ?? "";
     else if (a.startsWith("--")) {
-      const [k, v] = a.slice(2).split("=", 2);
-      if (v !== undefined) flags[k] = v;
+      // "--title=Timeout=30 s": the value is everything after the first "=" (it ends up in the ledger for good).
+      const eq = a.indexOf("=");
+      const k = eq === -1 ? a.slice(2) : a.slice(2, eq);
+      if (eq !== -1) flags[k] = a.slice(eq + 1);
       else if (rest[i + 1] !== undefined && !rest[i + 1].startsWith("-")) flags[k] = rest[++i];
       else flags[k] = true;
     } else pos.push(a);
@@ -133,7 +150,7 @@ async function main(): Promise<number> {
   const dir = s(flags.dir) ?? brainDir();
   switch (cmd) {
     case "save": {
-      await save({
+      const result = await save({
         dir,
         user: userId(),
         message: s(flags.message) ?? pos.join(" "),
@@ -141,7 +158,8 @@ async function main(): Promise<number> {
         branch: s(flags.branch),
         dryRun: Boolean(flags["dry-run"]),
       });
-      return 0;
+      // A proposal without a pull request is not reviewed or merged by anyone: that is not a finished save.
+      return result.prMissing ? 1 : 0;
     }
     case "validate":
       return validateCommand(dir, flags);
@@ -165,10 +183,10 @@ async function main(): Promise<number> {
       process.stdout.write(teamReport(dir, Number(s(flags.days) ?? 7)) + "\n");
       return 0;
     case "brief": {
-      const user = userId();
-      const st = readState();
-      const saveCommand = `node "${join(dir, "tools", "src", "cli.ts").replace(/\\/g, "/")}" save`;
-      process.stdout.write(buildBrief({ root: dir, user, config: loadConfig(dir), lastSeenAt: st.lastSeenAt, saveCommand }) + "\n");
+      // The same session start the Claude Code hook does (pull, heads-ups, warnings, what is new, and
+      // remembering that it was seen), as plain text for any agent.
+      const brief = await sessionBrief({ dir, cwd: process.cwd(), user: userId() });
+      process.stdout.write((brief.elsewhere ?? brief.text) + "\n");
       return 0;
     }
     case "stale": {
@@ -191,8 +209,7 @@ async function main(): Promise<number> {
       const config = loadConfig(dir);
       // The project repo: --project, or the folder this runs in when it is the project.
       let project = s(flags.project);
-      if (!project && (gitSync(process.cwd(), ["remote", "-v"], 1500) ?? "").toLowerCase().includes(config.project.remotePattern.toLowerCase()))
-        project = process.cwd();
+      if (!project && isProjectRepo(process.cwd(), config)) project = process.cwd();
       const num = await reserveDecision({ dir, user: userId(), title: s(flags.title) ?? pos.join(" "), projectDir: project });
       const nnnn = String(num).padStart(4, "0");
       process.stdout.write(
@@ -211,7 +228,7 @@ async function main(): Promise<number> {
       const [to, ...rest] = pos;
       if (!to) throw new UserError('who and what: tell bob "Erin\'s PR adds V2 and V3 migrations: rename yours to V4"');
       const id = await tell({ dir, user: userId(), to, text: rest.join(" ") });
-      process.stdout.write(`Heads-up ${id} sent to ${to}. Their Claude sees it with their next message or session.\n`);
+      process.stdout.write(`Heads-up ${id} sent to ${to}. Their agent sees it with their next message or session.\n`);
       return 0;
     }
     case "done": {
@@ -237,20 +254,23 @@ async function main(): Promise<number> {
     }
     case "init":
       // The copy this runs from, never TEAM_BRAIN_DIR: that may be another team's brain.
-      await init({
-        dir: s(flags.dir) ?? codeRoot,
-        project: s(flags.project),
-        name: s(flags.name),
-        brain: s(flags.brain),
-        branch: s(flags.branch),
-        user: s(flags.user),
-        userName: s(flags["user-name"]),
-        github: s(flags.github),
-        noPrompt: Boolean(flags.yes),
-      });
-      return 0;
+      // --yes answers every question with yes, the last one included: commit, push, set up this machine.
+      return (
+        await init({
+          dir: s(flags.dir) ?? codeRoot,
+          project: s(flags.project),
+          name: s(flags.name),
+          brain: s(flags.brain),
+          branch: s(flags.branch),
+          user: s(flags.user),
+          userName: s(flags["user-name"]),
+          github: s(flags.github),
+          noPrompt: Boolean(flags.yes),
+          finish: Boolean(flags.yes),
+        })
+      ).code;
     case "setup":
-      return setup({ user: s(flags.user), dir: s(flags.dir), skipPlugin: Boolean(flags["skip-plugin"]) });
+      return setup({ user: s(flags.user), dir: s(flags.dir), name: s(flags.name), skipPlugin: Boolean(flags["skip-plugin"]) });
     case "help":
     case "--help":
     case "-h":
@@ -262,11 +282,25 @@ async function main(): Promise<number> {
   }
 }
 
-main().then(
-  (code) => process.exit(code),
-  (err: unknown) => {
-    if (err instanceof UserError) process.stderr.write(`Unitas: ${err.message}\n`);
-    else process.stderr.write(`Unitas failed: ${err instanceof Error ? err.stack : String(err)}\n`);
-    process.exit(1);
-  },
-);
+/**
+ * What a person reads when a command fails: the message itself when it was written for them, one
+ * plain line for the git failures people actually hit, and otherwise the first line of the error.
+ * The stack trace is for whoever debugs Unitas, so it only shows with UNITAS_DEBUG=1.
+ */
+function failureText(err: unknown): string {
+  if (err instanceof UserError) return `Unitas: ${err.message}`;
+  const trace = process.env.UNITAS_DEBUG === "1" ? (err instanceof Error ? err.stack ?? err.message : String(err)) : "";
+  const friendly = friendlyGitError(err);
+  if (friendly) return `Unitas: ${friendly}${trace ? `\n${trace}` : ""}`;
+  if (trace) return `Unitas failed: ${trace}`;
+  const first = (err instanceof Error ? err.message : String(err)).trim().split("\n")[0];
+  return `Unitas failed: ${first}\nSet UNITAS_DEBUG=1 and run the command again to see the full trace.`;
+}
+
+// Leave only once the output has been written: an agent reads it through a pipe, and exiting at once
+// would cut a long brief or team report short.
+const leave = (code: number) => process.stdout.write("", () => process.exit(code));
+
+main().then(leave, (err: unknown) => {
+  process.stderr.write(failureText(err) + "\n", () => leave(1));
+});
