@@ -121,6 +121,15 @@ export async function refreshBranch(dir: string, branch: string, user: string): 
   }
 }
 
+/**
+ * What to do about a proposal that stays in conflict. No tool can pick between two people's wording,
+ * so the way out is to make the edit again on today's main; "needs a person" alone left people stuck.
+ */
+function nextStep(branch: string, why: string): string {
+  if (why.startsWith("push failed")) return "Run refresh again in a moment.";
+  return `To move on: make the edit again on the current main, save it as a new proposal, and close the old pull request (branch ${branch}).`;
+}
+
 function gh(args: string[], cwd: string): Promise<{ ok: boolean; out: string; err: string }> {
   return new Promise((resolve) => {
     execFile("gh", args, { cwd, timeout: 30_000, windowsHide: true }, (e, out, err) => resolve({ ok: !e, out: String(out), err: String(err) }));
@@ -162,7 +171,7 @@ export async function refreshProposals(opts: RefreshOptions): Promise<string[]> 
         o.state === "fixed" ? `${b}: fixed the History conflicts in ${o.files.join(", ")} (merged main into it)`
         : o.state === "clean" ? `${b}: no conflicts with main`
         : o.state === "skipped" ? `${b}: left alone, ${o.why}`
-        : `${b}: needs a person (${o.why}): ${o.files.join(", ")}`;
+        : `${b}: needs a person (${o.why})${o.files.length ? `: ${o.files.join(", ")}` : ""}. ${nextStep(b, o.why)}`;
     } catch (err) {
       line = `${b}: couldn't check (${err instanceof Error ? err.message.split("\n")[0] : String(err)})`;
     }

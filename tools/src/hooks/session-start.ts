@@ -1,11 +1,16 @@
 // SessionStart hook: update the brain clone (fast-forward only), then inject the brief.
 // Must never block or fail a session: every problem becomes a warning line in the brief.
+//
+// The work is in sessionBrief(), which returns text and prints nothing. The hook's run() wraps that
+// text in the JSON Claude Code expects; the command line (`unitas.mjs brief`) prints it as it is, so
+// an agent without hooks gets the same session start.
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { git, gitSync } from "../git.ts";
 import { loadConfig, readState, writeState, localStamp, brainDir, notInitialised } from "../config.ts";
 import { buildBrief, buildUpdate, hasNews } from "../brief.ts";
 import { loadPeople, agentName } from "../brain.ts";
+import { isProjectRepo } from "../project.ts";
 import { backgroundPull, commitExists as exists, sharedChanges as teamChanges, newJournalEntries, headsUpsFor } from "../news.ts";
 import { headsUpNote } from "../headsups.ts";
 
@@ -32,20 +37,49 @@ function pluginVersion(root: string): string {
   }
 }
 
-export async function run({ stdin, pluginRoot }: { stdin: string; pluginRoot: string }): Promise<void> {
-  let input: HookInput = {};
-  try {
-    input = JSON.parse(stdin || "{}") as HookInput;
-  } catch { /* keep defaults */ }
-  const cwd = input.cwd ?? process.cwd();
-  const dir = brainDir();
-  const user = (process.env.TEAM_BRAIN_USER ?? "").trim().toLowerCase();
-  const config = loadConfig(dir);
+export interface SessionBriefOptions {
+  /** The folder the session works in. */
+  cwd: string;
+  /** Brain ID of the person the agent works for. */
+  user: string;
+  /** The brain clone. Default: TEAM_BRAIN_DIR, or the clone this code runs from. */
+  dir?: string;
+  sessionId?: string;
+  /** startup | resume | clear | compact | fork. Default: startup. */
+  source?: string;
+  /** The installed plugin's folder, to notice an outdated plugin (Claude Code only). */
+  pluginRoot?: string;
+  /** The agent's name when it is known ("Claude" from the hook). Without it the brief asks the agent to sign with its own name. */
+  agent?: string;
+}
 
-  // Only brief sessions in the project repo or the brain clone itself.
-  const inBrain = samePathPrefix(cwd, dir);
-  const remotes = inBrain ? "" : gitSync(cwd, ["remote", "-v"], 1000) ?? "";
-  if (!inBrain && !remotes.toLowerCase().includes(config.project.remotePattern.toLowerCase())) return;
+export interface SessionBrief {
+  /** What the agent reads. Empty when there is nothing to add: another folder, or a resumed session without news. */
+  text: string;
+  /** One line for the person ("Unitas brief loaded: ..."), or empty. */
+  status: string;
+  /** Set when `cwd` is neither the project nor the brain clone: one sentence that says so. Nothing was pulled or written. */
+  elsewhere?: string;
+}
+
+/**
+ * One session start, for every agent: pull the brain, collect warnings, heads-ups and what is new
+ * since the last session, and remember that this session has seen it. Returns the text; never prints.
+ */
+export async function sessionBrief(opts: SessionBriefOptions): Promise<SessionBrief> {
+  const { cwd, user } = opts;
+  const dir = opts.dir ?? brainDir();
+  const config = loadConfig(dir);
+  const cli = join(dir, "tools", "unitas.mjs").replace(/\\/g, "/");
+
+  // Only brief sessions in the project repo or the brain clone itself. Anywhere else nothing from
+  // the brain is shown, pulled or remembered: the hook stays silent, the command line says why.
+  if (!samePathPrefix(cwd, dir) && !isProjectRepo(cwd, config)) {
+    const elsewhere = notInitialised(config)
+      ? `This brain is not set up yet (unitas.config.json still names the template's placeholder repos). Run: node "${cli}" init`
+      : `This folder is not a clone of ${config.project.repo} (none of its git remotes ends in ${config.project.repo}), so there is no team brief here.`;
+    return { text: "", status: "", elsewhere };
+  }
 
   const warnings: string[] = [];
   const branch = gitSync(dir, ["rev-parse", "--abbrev-ref", "HEAD"])?.trim();
@@ -68,10 +102,10 @@ export async function run({ stdin, pluginRoot }: { stdin: string; pluginRoot: st
   }
   const unpushed = Number(gitSync(dir, ["rev-list", "--count", "origin/main..HEAD"])?.trim() ?? "0");
   if (unpushed > 0) warnings.push(`${unpushed} brain commit(s) on this machine aren't pushed yet. Run the save command to push them.`);
-  if (notInitialised(config)) warnings.push(`unitas.config.json still names the template's placeholder repos, so saving can't open pull requests and the project isn't recognised. Run: node "${join(dir, "tools", "src", "cli.ts").replace(/\\/g, "/")}" init`);
+  if (notInitialised(config)) warnings.push(`unitas.config.json still names the template's placeholder repos, so saving can't open pull requests and the project isn't recognised. Run: node "${cli}" init`);
 
-  if (pluginRoot) {
-    const installed = pluginVersion(pluginRoot);
+  if (opts.pluginRoot) {
+    const installed = pluginVersion(opts.pluginRoot);
     const latest = pluginVersion(join(dir, "integration"));
     if (installed && latest && installed !== latest)
       warnings.push(`The Unitas plugin is out of date (${installed} installed, ${latest} in the brain). Tell your person to run: claude plugin marketplace update unitas, then claude plugin update unitas@unitas, and restart.`);
@@ -79,11 +113,11 @@ export async function run({ stdin, pluginRoot }: { stdin: string; pluginRoot: st
 
   const state = readState();
   const people = loadPeople(dir);
-  const source = input.source ?? "startup";
+  const source = opts.source ?? "startup";
   const commitExists = (sha?: string) => exists(dir, sha);
 
   // A resumed session already has the full brief in its conversation: send only what's new since then.
-  const session = input.session_id ? state.sessions?.[input.session_id] : undefined;
+  const session = opts.sessionId ? state.sessions?.[opts.sessionId] : undefined;
   const isUpdate = source === "resume" && Boolean(session?.briefAt) && commitExists(session?.briefCommit);
   const fromCommit = isUpdate ? session?.briefCommit : state.lastSeenCommit;
   const sinceAt = isUpdate ? session?.briefAt : state.lastSeenAt;
@@ -97,14 +131,13 @@ export async function run({ stdin, pluginRoot }: { stdin: string; pluginRoot: st
   const shownAt = session?.headsUps ?? {};
   const forYou = headsUpsFor(dir, user).filter((h) => !isUpdate || !shownAt[h.id] || Date.now() - Date.parse(shownAt[h.id]) > remindMs);
 
-  const cli = join(dir, "tools", "src", "cli.ts").replace(/\\/g, "/");
   const saveCommand = `node "${cli}" save`;
   const doneCommand = `node "${cli}" done`;
   // Teammates' new journal entries: the lines appended since that commit (journals are append-only),
   // so a wrong or future time written in an entry can't make it look new again.
   const journal = commitExists(fromCommit) ? newJournalEntries(dir, fromCommit as string) : undefined;
-  const briefInput = { root: dir, user, config, lastSeenAt: sinceAt, warnings, sharedChanges, saveCommand, people, journal, journalIsNew: Boolean(journal), forYou, doneCommand };
-  const brief = isUpdate ? (hasNews(briefInput) ? buildUpdate(briefInput) : "") : buildBrief(briefInput);
+  const briefInput = { root: dir, user, config, lastSeenAt: sinceAt, warnings, sharedChanges, saveCommand, people, journal, journalIsNew: Boolean(journal), forYou, doneCommand, agent: opts.agent };
+  const text = isUpdate ? (hasNews(briefInput) ? buildUpdate(briefInput) : "") : buildBrief(briefInput);
 
   const now = localStamp();
   const head = gitSync(dir, ["rev-parse", "HEAD"])?.trim();
@@ -112,27 +145,50 @@ export async function run({ stdin, pluginRoot }: { stdin: string; pluginRoot: st
     state.lastSeenAt = now;
     state.lastSeenCommit = head ?? state.lastSeenCommit;
   }
-  if (input.session_id) {
+  if (opts.sessionId) {
     state.sessions = state.sessions ?? {};
-    const s = (state.sessions[input.session_id] = state.sessions[input.session_id] ?? { startedAt: new Date().toISOString() });
+    const s = (state.sessions[opts.sessionId] = state.sessions[opts.sessionId] ?? { startedAt: new Date().toISOString() });
     s.briefAt = now;
     s.briefCommit = head ?? s.briefCommit;
     s.lastActiveAt = new Date().toISOString();
     // After a compaction or /clear the topics and heads-ups handed over earlier are gone from the conversation.
     if (source === "compact" || source === "clear") s.topics = [];
     if (source !== "resume") s.headsUps = {};
-    if (brief) for (const h of forYou) (s.headsUps ??= {})[h.id] = new Date().toISOString();
+    if (text) for (const h of forYou) (s.headsUps ??= {})[h.id] = new Date().toISOString();
   }
   try {
     writeState(state);
   } catch { /* read-only home: the brief still works */ }
 
-  if (!brief) return; // resumed, and nothing changed: add nothing to the conversation
-  const out: Record<string, unknown> = { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: brief } };
+  if (!text) return { text: "", status: "" }; // resumed, and nothing changed: add nothing to the conversation
   const forYouNote = forYou.length ? ` · ${headsUpNote(forYou.length, forYou.map((h) => agentName(people, h.from)))}` : "";
+  let status = "";
   if (source === "startup") {
-    const n = (brief.match(/^- \d{4}-\d{2}-\d{2} \d{2}:\d{2} · /gm) ?? []).length + sharedChanges.length;
-    out.systemMessage = `Unitas brief loaded${n ? `: ${n} update(s) from teammates` : ""}${forYouNote}${warnings.length ? ` · ${warnings.length} warning(s)` : ""}`;
-  } else if (forYouNote) out.systemMessage = `Unitas${forYouNote}`;
+    const n = (text.match(/^- \d{4}-\d{2}-\d{2} \d{2}:\d{2} · /gm) ?? []).length + sharedChanges.length;
+    status = `Unitas brief loaded${n ? `: ${n} update(s) from teammates` : ""}${forYouNote}${warnings.length ? ` · ${warnings.length} warning(s)` : ""}`;
+  } else if (forYouNote) status = `Unitas${forYouNote}`;
+  return { text, status };
+}
+
+/**
+ * The hook itself. Installed plugins call exactly this, with exactly these arguments, and read the
+ * JSON it prints: keep both as they are. The hook is Claude Code's, so entries are signed as Claude.
+ */
+export async function run({ stdin, pluginRoot }: { stdin: string; pluginRoot: string }): Promise<void> {
+  let input: HookInput = {};
+  try {
+    input = JSON.parse(stdin || "{}") as HookInput;
+  } catch { /* keep defaults */ }
+  const brief = await sessionBrief({
+    cwd: input.cwd ?? process.cwd(),
+    user: (process.env.TEAM_BRAIN_USER ?? "").trim().toLowerCase(),
+    sessionId: input.session_id,
+    source: input.source,
+    pluginRoot,
+    agent: "Claude",
+  });
+  if (!brief.text) return; // another folder, or nothing new: stay silent
+  const out: Record<string, unknown> = { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: brief.text } };
+  if (brief.status) out.systemMessage = brief.status;
   process.stdout.write(JSON.stringify(out));
 }

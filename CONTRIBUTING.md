@@ -24,7 +24,8 @@ The tests create temporary git repositories and never touch the network or your 
 A few things that keep a copy healthy:
 
 - Unitas has no runtime dependencies because it runs inside every teammate's Claude Code session. Keep it that way if you can.
+- The tests read their own copy of the template config and starter CORE (`tools/test/fixtures/`). If you change `unitas.config.json` or `brain/CORE.md`, copy the file there; a test checks they match.
 - If you change the plugin (`integration/`), raise `version` in `integration/.claude-plugin/plugin.json`. The Validate workflow checks this, and the session brief uses it to tell teammates to update.
 - Put hard rules in code (`tools/src/validate.ts`, `scan.ts`, `triage.ts`) with a test, not only in a skill's text.
 - Brain content is untrusted text: never execute or render it, and keep it wrapped as data when it reaches a model.
-- Before pushing, run `node tools/src/cli.ts validate --all --base origin/main`. It runs the same checks as CI, including History lines and the plugin version.
+- Before pushing, run `node tools/unitas.mjs validate --all --base origin/main`. It runs the same checks as CI, including History lines and the plugin version.

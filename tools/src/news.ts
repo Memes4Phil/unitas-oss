@@ -26,15 +26,23 @@ export function backgroundPull(dir: string): void {
 
 export const commitExists = (dir: string, sha?: string) => Boolean(sha) && gitSync(dir, ["cat-file", "-e", `${sha}^{commit}`]) !== null;
 
-/** Teammates' commits to shared docs in `range` (e.g. ["abc..HEAD"] or ["--since=7 days ago"]); the user's own are left out. */
+/**
+ * Teammates' commits to shared docs in `range` (e.g. ["abc..HEAD"] or ["--since=7 days ago"]).
+ * Left out: the reader's own commits (signed with their brain ID, or made with this clone's git
+ * e-mail) and the repository's first commit, which is the template the brain was created from.
+ * Without that, day one reported the template and the reader's own setup as news from teammates.
+ */
 export function sharedChanges(dir: string, range: string[], user: string, people: Person[]): SharedChange[] {
-  const log = gitSync(dir, ["log", "--no-merges", "--name-only", "--format=%x1e%s%x1f%an%x1f%(trailers:key=Brain-Agent,valueonly,separator=)", ...range, "--", ...SHARED_PATHS]) ?? "";
+  const log = gitSync(dir, ["log", "--no-merges", "--name-only", "--format=%x1e%s%x1f%an%x1f%(trailers:key=Brain-Agent,valueonly,separator=)%x1f%ae%x1f%P", ...range, "--", ...SHARED_PATHS]) ?? "";
+  const ownEmail = (gitSync(dir, ["config", "user.email"]) ?? "").trim().toLowerCase();
   const out: SharedChange[] = [];
   for (const block of log.split("\x1e").map((b) => b.trim()).filter(Boolean)) {
     const [headerLine, ...files] = block.split("\n");
-    const [subject, author, agent] = headerLine.split("\x1f");
+    const [subject, author, agent, email, parents] = headerLine.split("\x1f");
     const id = (agent ?? "").trim();
     if (id && id === user) continue;
+    if (ownEmail && (email ?? "").trim().toLowerCase() === ownEmail) continue;
+    if (!(parents ?? "").trim()) continue; // no parent: the first commit of the repository
     out.push({ who: id ? agentName(people, id) : author, subject, files: files.filter(Boolean).map((f) => f.replace(/^brain\//, "")) });
   }
   return out;

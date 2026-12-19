@@ -2,7 +2,7 @@
   "name": "unitas",
   "owner": { "name": "Unitas contributors" },
   "metadata": {
-    "description": "Unitas: a shared memory for a team's Claude Code agents"
+    "description": "Unitas: a shared memory for a team's coding agents"
   },
   "plugins": [
     {

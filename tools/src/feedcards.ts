@@ -73,14 +73,46 @@ export function fileLines(files: CardFile[], max = 10): string {
   return lines.join("\n");
 }
 
+const NAME = "[A-Z][\\w-]*";
+/** The Unitas Discord bot signs whom it reviewed for. */
+const BOT = `Unitas for ${NAME}|Unitas, asked by the author ${NAME}`;
 /**
- * Who wrote a review: the signature ("Approved by Alice's Claude: …", or Unitas's "Approved by Unitas for Carol: …")
- * or the GitHub account's person.
+ * What an agent is called in a signature: "Claude", "Codex", or the plain "agent". A name of two or
+ * three words ("Gemini CLI") is read whole when the colon comes right after it.
+ */
+const AGENT = "(?:agent\\b|\\p{Lu}[\\p{L}\\p{N}_-]*(?:(?: \\p{Lu}[\\p{L}\\p{N}_-]*){1,2}(?=\\s*:))?)";
+/** "Approved by <Name>'s <agent>": those words make what follows a signature, whoever and whatever is named. */
+const APPROVED_BY = new RegExp(`^Approved by (\\p{Lu}[^:·"\\n]{0,59}?'s (?:${AGENT}|\\p{Ll}[\\p{L}\\p{N}_-]*)|${BOT})\\s*[:,.-]?\\s*`, "u");
+/** Without those words: the agent's name and a colon, after the reviewer's own name. */
+const OWN_AGENT = new RegExp(`^(${AGENT})\\s*:\\s*`, "u");
+/** The forms every review so far was signed with, colon or not. */
+const SIGNED_BEFORE = new RegExp(`^(${NAME}'s Claude\\b|${BOT})\\s*[:,.-]?\\s*`);
+
+/**
+ * Who wrote a review: the signature ("Approved by Alice's Claude: …", "Bob's Codex: …", or Unitas's
+ * "Approved by Unitas for Carol: …") or the GitHub account's person.
  */
 export function reviewer(r: CardReview, nameOf: (login: string) => string): { who: string; text: string } {
   const body = oneLine(r.body ?? "");
-  const m = /^(?:Approved by )?([A-Z][\w-]*'s Claude|Unitas for [A-Z][\w-]*|Unitas, asked by the author [A-Z][\w-]*)\s*[:,.-]?\s*/.exec(body);
-  return m ? { who: m[1], text: body.slice(m[0].length) } : { who: nameOf(r.user.login), text: body };
+  const account = nameOf(r.user.login);
+  const approved = APPROVED_BY.exec(body);
+  if (approved) return { who: approved[1], text: body.slice(approved[0].length) };
+  // "Carol's Codex: the path is wrong" from Carol's account is signed. "Erin's PR: the path is wrong"
+  // from Alice's account is a sentence about Erin, so the name has to be the reviewer's own.
+  const own = `${account}'s `;
+  const agent = body.startsWith(own) ? OWN_AGENT.exec(body.slice(own.length)) : null;
+  if (agent) return { who: own + agent[1], text: body.slice(own.length + agent[0].length) };
+  const before = SIGNED_BEFORE.exec(body);
+  return before ? { who: before[1], text: body.slice(before[0].length) } : { who: account, text: body };
+}
+
+/**
+ * The picture for a post: the `avatar` from the people page of the person whose agent posts ("Erin's
+ * agent", "Erin's Claude", "Erin's Codex" are all Erin's). A person's own name, and the bot, get none.
+ */
+export function avatarOf(username: string, people: { name: string; avatar: string }[]): string | undefined {
+  const url = people.find((p) => username.startsWith(`${p.name}'s `))?.avatar;
+  return url && /^https:\/\/\S+$/.test(url) ? url : undefined;
 }
 
 /** The triage comment the auto-merge workflow leaves on the PR. */
@@ -114,7 +146,7 @@ export interface CardInput {
   files: CardFile[];
   reviews: CardReview[];
   triage: Triage | null;
-  proposer: string; // "Erin's Claude"
+  proposer: string; // "Erin's agent"
   proposerName: string; // "Erin"
   ids: string[];
   nameOf: (login: string) => string;
@@ -139,7 +171,7 @@ export function status(i: CardInput): { line: string; color: number; done: boole
   if (pr.state === "closed")
     return { line: `⚪ **Closed without merging.** Nothing changed in the ${i.project ? "project" : "brain"}.`, color: COLORS.closed, done: true };
   if (v.changes.length) {
-    const fix = i.project ? `${i.proposerName} fixes it and pushes again.` : `${i.proposerName}'s Claude fixes it and saves again.`;
+    const fix = i.project ? `${i.proposerName} fixes it and pushes again.` : `${i.proposerName}'s agent fixes it and saves again.`;
     return { line: `🟠 **Changes requested** by ${and(v.changes)}. ${fix}`, color: COLORS.changes, done: false };
   }
   if (v.approved.length) return { line: `🟡 **Approved** by ${and(v.approved)}, waiting to be merged.`, color: COLORS.waiting, done: false };

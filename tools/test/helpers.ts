@@ -5,6 +5,12 @@ import { join, dirname } from "node:path";
 import { execFileSync } from "node:child_process";
 import { codeRoot } from "../src/config.ts";
 
+/**
+ * The template's unitas.config.json as it ships, kept as a fixture. Tests read this, never the file in
+ * the repository root: that one changes as soon as a team runs `init`, and the tests must still pass there.
+ */
+export const TEMPLATE_CONFIG = join(codeRoot, "tools", "test", "fixtures", "unitas.config.json");
+
 export function sh(cwd: string, ...args: string[]): string {
   return execFileSync("git", args, { cwd, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }).toString();
 }
@@ -48,13 +54,14 @@ export function fixture(): Fixture {
   sh(seed, "config", "user.email", "seed@example.com");
   sh(seed, "checkout", "--quiet", "-b", "main");
   // The template config, set up the way `init` would for a team working on acme/shop.
-  const config = JSON.parse(readFileSync(join(codeRoot, "unitas.config.json"), "utf8"));
-  config.project = { ...config.project, name: "Acme Shop", repo: "acme/shop", remotePattern: "shop" };
+  const config = JSON.parse(readFileSync(TEMPLATE_CONFIG, "utf8"));
+  config.project = { ...config.project, name: "Acme Shop", repo: "acme/shop" };
   config.brainRepo = "acme/team-brain";
   writeFileSync(join(seed, "unitas.config.json"), JSON.stringify(config, null, 2) + "\n");
   writeSampleBrain(seed);
-  // The hook code is read from the clone, like on a teammate's machine.
+  // The hook code is read from the clone, like on a teammate's machine; unitas.mjs is the command every message names.
   cpSync(join(codeRoot, "tools", "src"), join(seed, "tools", "src"), { recursive: true });
+  cpSync(join(codeRoot, "tools", "unitas.mjs"), join(seed, "tools", "unitas.mjs"));
   cpSync(join(codeRoot, "integration"), join(seed, "integration"), { recursive: true });
   sh(seed, "add", "-A");
   sh(seed, "commit", "--quiet", "-m", "seed");
