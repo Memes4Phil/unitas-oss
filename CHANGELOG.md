@@ -32,6 +32,7 @@ Plugin version 0.2.0. Changes from a review in which simulated users ran every s
 - The scanner also recognises Stripe, GitLab, npm, Hugging Face and SendGrid tokens, Bearer tokens and `...PASSWORD=`-style variables, and checks the save's summary.
 - `project.remotePattern` is no longer written and only counts when it is an `owner/name` of its own (a fork or mirror).
 - README: a "Works with" table, what setup changes on your machine and how to undo it, a tested way to update, and the requirement that the brain's `main` accepts direct pushes.
+- The Discord bot has no hourly limits any more; `UNITAS_BOT_PER_HOUR` and `UNITAS_BOT_REVIEWS_PER_HOUR` are gone.
 
 ### Earlier in this cycle
 

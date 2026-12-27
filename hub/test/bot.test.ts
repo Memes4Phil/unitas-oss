@@ -203,8 +203,8 @@ test("Mirror retries a failed reset (Windows file locks) and then cleans", async
 
 test("ClaudeAsker passes the code folder to Claude Code", async () => {
   const { run, calls } = fakeRunner(["ok"]);
-  const asker = new ClaudeAsker({ cwd: "/brain", claudePath: "claude", codeDir: "/project", perHour: 5, timeoutMs: 1000, run });
-  await asker.ask("c", "dave", "Dave", "how does SessionGuard work?");
+  const asker = new ClaudeAsker({ cwd: "/brain", claudePath: "claude", codeDir: "/project", timeoutMs: 1000, run });
+  await asker.ask("c", "Dave", "how does SessionGuard work?");
   assert.equal(calls[0].args[calls[0].args.indexOf("--add-dir") + 1], "/project");
 });
 
@@ -229,40 +229,39 @@ function fakeRunner(answers: string[]) {
 
 test("ClaudeAsker passes the question on stdin, continues a conversation and resets it", async () => {
   const { run, calls } = fakeRunner(["one", "two", "three"]);
-  const asker = new ClaudeAsker({ cwd: "/brain", claudePath: "claude", perHour: 10, timeoutMs: 1000, run });
-  assert.equal((await asker.ask("c1", "dave", "Dave (brain ID dave)", "what is K2?")).text, "one");
+  const asker = new ClaudeAsker({ cwd: "/brain", claudePath: "claude", timeoutMs: 1000, run });
+  assert.equal((await asker.ask("c1", "Dave (brain ID dave)", "what is K2?")).text, "one");
   assert.match(calls[0].input, /Question from Dave \(brain ID dave\) in Discord:\n\nwhat is K2\?/);
   assert.equal(calls[0].cwd, "/brain");
   assert.ok(!calls[0].args.includes("--resume"));
-  await asker.ask("c1", "dave", "Dave", "and K3?");
+  await asker.ask("c1", "Dave", "and K3?");
   assert.equal(calls[1].args[calls[1].args.indexOf("--resume") + 1], "0f8fad5b-d9cb-469f-a165-708677289501");
   asker.reset("c1");
-  await asker.ask("c1", "dave", "Dave", "new topic");
+  await asker.ask("c1", "Dave", "new topic");
   assert.ok(!calls[2].args.includes("--resume"));
 });
 
-test("ClaudeAsker answers one question at a time and enforces the hourly limit", async () => {
+test("ClaudeAsker answers one question at a time and has no limit per person", async () => {
   let running = 0;
   let maxRunning = 0;
   const run: Runner = async () => {
     running++;
     maxRunning = Math.max(maxRunning, running);
-    await new Promise((r) => setTimeout(r, 20));
+    await new Promise((r) => setTimeout(r, 2));
     running--;
     return { code: 0, stdout: JSON.stringify({ result: "ok" }), stderr: "", timedOut: false };
   };
-  const asker = new ClaudeAsker({ cwd: ".", claudePath: "claude", perHour: 2, timeoutMs: 1000, run });
-  const results = await Promise.all([asker.ask("a", "dave", "Dave", "1"), asker.ask("b", "dave", "Dave", "2"), asker.ask("c", "dave", "Dave", "3")]);
+  const asker = new ClaudeAsker({ cwd: ".", claudePath: "claude", timeoutMs: 1000, run });
+  const results = await Promise.all(Array.from({ length: 30 }, (_, i) => asker.ask("a", "Max", `${i}`)));
   assert.equal(maxRunning, 1);
-  assert.deepEqual(results.map((r) => r.ok), [true, true, false]);
-  assert.match(results[2].text, /2 questions in the last hour/);
+  assert.ok(results.every((r) => r.ok));
 });
 
 test("ClaudeAsker explains a timeout and a missing Claude Code", async () => {
-  const slow = new ClaudeAsker({ cwd: ".", claudePath: "claude", perHour: 5, timeoutMs: 1, run: async () => ({ code: null, stdout: "", stderr: "", timedOut: true }) });
-  assert.match((await slow.ask("a", "x", "X", "q")).text, /too long/);
-  const missing = new ClaudeAsker({ cwd: ".", claudePath: "claude", perHour: 5, timeoutMs: 1, run: async () => ({ code: null, stdout: "", stderr: "spawn claude ENOENT", timedOut: false }) });
-  assert.match((await missing.ask("a", "x", "X", "q")).text, /isn't installed/);
+  const slow = new ClaudeAsker({ cwd: ".", claudePath: "claude", timeoutMs: 1, run: async () => ({ code: null, stdout: "", stderr: "", timedOut: true }) });
+  assert.match((await slow.ask("a", "X", "q")).text, /too long/);
+  const missing = new ClaudeAsker({ cwd: ".", claudePath: "claude", timeoutMs: 1, run: async () => ({ code: null, stdout: "", stderr: "spawn claude ENOENT", timedOut: false }) });
+  assert.match((await missing.ask("a", "X", "q")).text, /isn't installed/);
 });
 
 // ---------- gateway ----------
@@ -368,7 +367,7 @@ function fakeDeps(root: string, history: DiscordMessage[] = []) {
     messages: async (channel: string, _limit: number, before?: string) => (fetched.push({ channel, before }), history),
   };
   const asker = {
-    ask: async (_c: string, _p: string, who: string, q: string, channel?: { name: string; history: () => Promise<string> }) => {
+    ask: async (_c: string, who: string, q: string, channel?: { name: string; history: () => Promise<string> }) => {
       asked.push(`${who}: ${q}`);
       contexts.push(channel ? { channel: channel.name, history: await channel.history() } : {});
       return { ok: true, text: "From brain/CORE.md: K2 is search-term coverage." };

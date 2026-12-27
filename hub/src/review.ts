@@ -302,7 +302,6 @@ export interface ReviewerOptions {
   claudePath: string;
   model?: string;
   timeoutMs: number;
-  perHour: number;
   people: () => Person[];
   /** Runs one job at a time with the answers (one subscription). */
   exclusive: <T>(fn: () => Promise<T>) => Promise<T>;
@@ -310,14 +309,12 @@ export interface ReviewerOptions {
   git: GitFn;
   fetch?: FetchFn;
   api?: string;
-  now?: () => number;
   log?: (s: string) => void;
 }
 
 /** Runs /review: everything from fetching the PR to approving, merging or commenting. */
 export class Reviewer {
   private o: ReviewerOptions;
-  private asked = new Map<string, number[]>();
   constructor(o: ReviewerOptions) {
     this.o = o;
   }
@@ -347,15 +344,6 @@ export class Reviewer {
       if (r.data.length < 100) return all;
     }
     return all;
-  }
-
-  private underLimit(person: string): boolean {
-    const now = (this.o.now ?? Date.now)();
-    const recent = (this.asked.get(person) ?? []).filter((t) => t > now - 3600_000);
-    if (recent.length >= this.o.perHour) return false;
-    recent.push(now);
-    this.asked.set(person, recent);
-    return true;
   }
 
   /** A GitHub login as the teammate's name (people pages), else the login. */
@@ -435,7 +423,6 @@ export class Reviewer {
       key = picked.key;
     }
     if (key === "project" && !this.o.dirs.project) return "⚠ I don't have the project code on this PC, so I can't review project PRs.";
-    if (!this.underLimit(asker.brainId || asker.name)) return `You've asked for ${this.o.perHour} reviews in the last hour; try again a bit later.`;
     const chosen = key;
     return this.o.exclusive(() => this.reviewNow(chosen, number, asker));
   }

@@ -138,7 +138,6 @@ export interface AskerOptions {
   model?: string;
   /** Read-only clone of the project repo, added with --add-dir. */
   codeDir?: string;
-  perHour: number;
   timeoutMs: number;
   run?: Runner;
   now?: () => number;
@@ -147,13 +146,11 @@ export interface AskerOptions {
 }
 
 /**
- * One question at a time (one subscription), conversations per Discord channel and person, and a
- * per-person hourly limit.
+ * One question at a time (one subscription), conversations per Discord channel and person.
  */
 export class ClaudeAsker {
   private queue: Promise<unknown> = Promise.resolve();
   private sessions = new Map<string, { id: string; last: number }>();
-  private asked = new Map<string, number[]>();
   private run: Runner;
   private now: () => number;
   static readonly CONVERSATION_IDLE_MS = 30 * 60_000;
@@ -170,24 +167,12 @@ export class ClaudeAsker {
     return this.sessions.delete(conversation);
   }
 
-  /** Questions this person may still ask in the current hour. */
-  remaining(person: string): number {
-    const hourAgo = this.now() - 3600_000;
-    const recent = (this.asked.get(person) ?? []).filter((t) => t > hourAgo);
-    this.asked.set(person, recent);
-    return Math.max(0, this.opts.perHour - recent.length);
-  }
-
   /**
    * channel: for a shared channel, a function that returns its recent messages. Then the channel itself is
    * the memory: every question gets the latest messages of everyone in it, and no private session is kept.
    * It runs when the question's turn comes, so the history is as fresh as possible.
    */
-  ask(conversation: string, person: string, who: string, question: string, channel?: { name: string; history: () => Promise<string> }): Promise<AskResult> {
-    if (this.remaining(person) <= 0) {
-      return Promise.resolve({ ok: false, text: `You've asked ${this.opts.perHour} questions in the last hour; try again a bit later.` });
-    }
-    this.asked.get(person)!.push(this.now());
+  ask(conversation: string, who: string, question: string, channel?: { name: string; history: () => Promise<string> }): Promise<AskResult> {
     return this.exclusive(() => (channel ? this.answerInChannel(who, question, channel) : this.answer(conversation, who, question)));
   }
 
