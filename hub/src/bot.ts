@@ -190,7 +190,7 @@ export class Bot {
     void this.d.rest.typing(m.channel_id).catch(() => {});
     let result: AskResult;
     try {
-      result = await this.d.asker.ask(`${m.channel_id}:${m.author.id}`, asker.brainId || asker.name, this.label(asker), await this.withLivePrs(question), shared);
+      result = await this.d.asker.ask(`${m.channel_id}:${m.author.id}`, this.label(asker), await this.withLivePrs(question), shared);
     } finally {
       clearInterval(typing);
     }
@@ -227,7 +227,7 @@ export class Bot {
       if (name === "ask") {
         const q = String(opt("question") ?? "").trim();
         log(`/ask from ${asker.name} (${q.length} chars)`);
-        const res = await this.d.asker.ask(conversation, asker.brainId || asker.name, this.label(asker), await this.withLivePrs(q), shared);
+        const res = await this.d.asker.ask(conversation, this.label(asker), await this.withLivePrs(q), shared);
         text = `> ${q.slice(0, 300)}\n\n${res.ok ? res.text : `⚠ ${res.text}`}`;
       } else if (name === "review") {
         const n = Number(opt("pr"));
@@ -319,7 +319,6 @@ async function main(): Promise<number> {
     claudePath: cfg.claudePath,
     model: cfg.model || undefined,
     codeDir: code?.dir,
-    perHour: cfg.perHour,
     timeoutMs: cfg.timeoutMs,
     beforeAsk: async () => {
       await mirror.refresh();
@@ -329,7 +328,7 @@ async function main(): Promise<number> {
 
   if (check) {
     log("asking Claude Code a test question…");
-    const r = await asker.ask("check", "check", "the setup check", "In one sentence: what is this project?");
+    const r = await asker.ask("check", "the setup check", "In one sentence: what is this project?");
     log(r.ok ? `Claude Code OK: ${r.text.slice(0, 200)}` : `Claude Code problem: ${r.text}`);
     return r.ok ? 0 : 1;
   }
@@ -348,14 +347,13 @@ async function main(): Promise<number> {
       claudePath: cfg.claudePath,
       model: cfg.model || undefined,
       timeoutMs: cfg.reviewTimeoutMs,
-      perHour: cfg.reviewsPerHour,
       people: () => loadPeople(mirror.dir),
       exclusive: (fn) => asker.exclusive(fn),
       run: spawnRunner,
       git,
       log,
     });
-    log(`reviews on: /review (${cfg.reviewsPerHour} per person per hour)`);
+    log("reviews on: /review");
   } else log("reviews off: set UNITAS_BOT_GITHUB_TOKEN in hub/.env to turn on /review");
 
   const bot = new Bot({ cfg, rest, asker, brainDir: mirror.dir, shared, reviewer });

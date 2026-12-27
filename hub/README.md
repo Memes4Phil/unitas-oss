@@ -43,10 +43,10 @@ Questions come from Discord, so Claude Code is locked down:
   - it changes no Unitas code (`tools/`, `hub/`, `integration/`), workflows, config or `brain/README.md`, and in the project no workflows or `CLAUDE.md`. Those it only comments on, so a PR can't talk the bot into approving changes to the bot.
 
   Text in a PR that addresses agents is reported, not followed.
-- Limits: one question or review at a time, 20 questions per person per hour (`UNITAS_BOT_PER_HOUR`), 3 minutes per answer, 6 reviews per person per hour (`UNITAS_BOT_REVIEWS_PER_HOUR`), 10 minutes per review.
+- Limits: one question or review at a time, 3 minutes per answer, 10 minutes per review. No limit on how many a person may ask for.
 - Everything said in the shared channel goes to Claude when someone mentions the bot. Say in the channel description what may be posted there.
 
-Answers run on the Claude subscription of whoever is logged in to Claude Code on the bot's machine, for questions from the whole team. Check that this fits that plan's terms, and keep the hourly limit low.
+Answers run on the Claude subscription of whoever is logged in to Claude Code on the bot's machine, for questions from the whole team. Check that this fits that plan's terms.
 
 ## Setup (about 10 minutes)
 

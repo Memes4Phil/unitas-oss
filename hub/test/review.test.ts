@@ -139,7 +139,6 @@ function setup(o: Setup = {}) {
     home,
     claudePath: "claude",
     timeoutMs: 600_000,
-    perHour: 6,
     people: () => people,
     exclusive: (fn) => fn(),
     run: async (_cmd, args, input) => (ran.push({ input, args }), { code: 0, stdout: JSON.stringify({ result: answer }), stderr: "", timedOut: false }),
@@ -430,7 +429,7 @@ function twoRepos(brain: Partial<PullRequest>[], project: Partial<PullRequest>[]
   };
   const reviewer = new Reviewer({
     token: "T", repos: { brain: "o/unitas", project: "o/project" }, dirs: { brain: "b", project: "p" }, refresh: async () => undefined,
-    home: tmpdir(), claudePath: "claude", timeoutMs: 1000, perHour: 6, people: () => people, exclusive: (fn) => fn(),
+    home: tmpdir(), claudePath: "claude", timeoutMs: 1000, people: () => people, exclusive: (fn) => fn(),
     run: async () => ({ code: 0, stdout: "", stderr: "", timedOut: false }), git: async () => ({ ok: true, code: 0, stdout: "", stderr: "", timedOut: false }), fetch: fetchFn,
   });
   return reviewer;
@@ -475,7 +474,7 @@ test("a question about PRs reaches Claude with the live list; other questions do
   mkdirSync(join(root, "brain", "people"), { recursive: true });
   const asked: string[] = [];
   const rest = { send: async () => undefined, typing: async () => undefined } as never;
-  const asker = { ask: async (_c: string, _p: string, _w: string, q: string) => (asked.push(q), { ok: true, text: "a" }), reset: () => true } as never;
+  const asker = { ask: async (_c: string, _w: string, q: string) => (asked.push(q), { ok: true, text: "a" }), reset: () => true } as never;
   const reviewer = { review: async () => "", listOpen: async () => "**Open pull requests** LIST" };
   const bot = new Bot({ cfg: { guildId: "G1", appId: "A1", extraAllow: [], historyLimit: 40 } as never, rest, asker, brainDir: root, reviewer });
   try {
